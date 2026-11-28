@@ -57,6 +57,14 @@ func ExitCode(err error) int {
 	if errors.As(err, &ce) {
 		return foundry.ExitConfigInvalid
 	}
+	var ie *InputError
+	if errors.As(err, &ie) {
+		return ie.Code
+	}
+	var re *ReportExit
+	if errors.As(err, &re) {
+		return re.Code
+	}
 	return foundry.ExitFailure
 }
 
@@ -78,7 +86,7 @@ func Initialize(ctx context.Context, identity *appidentity.Identity, logger *log
 
 fuzzmuster drives native fuzzing engines (cargo-fuzz with libFuzzer,
 go test -fuzz); it does not contain one. This is an early build: only the
-version, envinfo and doctor commands are implemented.`,
+version, envinfo, doctor and verify commands are implemented.`,
 		Args:          noArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -117,6 +125,7 @@ version, envinfo and doctor commands are implemented.`,
 	rootCmd.AddCommand(newVersionCmd(identity))
 	rootCmd.AddCommand(newEnvinfoCmd(identity))
 	rootCmd.AddCommand(newDoctorCmd(identity))
+	rootCmd.AddCommand(newVerifyCmd())
 }
 
 func applyLogLevel(logger *logging.Logger, level string) error {
@@ -139,9 +148,14 @@ func applyLogLevel(logger *logging.Logger, level string) error {
 
 // reportsConfig names the commands that run with a broken configuration:
 // the root (help), help, version, and the two diagnostics that report it.
+// Only direct children of the root match, so a nested command that reuses
+// one of these names does not.
 func reportsConfig(cmd *cobra.Command) bool {
 	if !cmd.HasParent() {
 		return true
+	}
+	if cmd.Parent().HasParent() {
+		return false
 	}
 	switch cmd.Name() {
 	case "help", "version", "envinfo", "doctor":

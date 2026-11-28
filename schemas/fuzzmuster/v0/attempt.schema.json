@@ -78,6 +78,7 @@
       "additionalProperties": false,
       "required": [
         "platform",
+        "subject_binary",
         "toolchain",
         "limits",
         "started_at",

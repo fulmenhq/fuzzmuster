@@ -1,7 +1,7 @@
 # Records v0: project file, plan and result
 
-Status: draft for review. Nothing in this document is implemented yet. The
-schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
+Status: draft. `verify` is implemented; `plan`, `run` and `replay` are not
+yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
 fixtures in [`testdata/fixtures/v0/`](../../testdata/fixtures/v0/) and the
 synthetic project in [`examples/toyparse/`](../../examples/toyparse/).
 
@@ -154,6 +154,51 @@ the network. It checks, in this order, and reports every problem it finds:
 
 The problem codes that come from record-collection/v0 keep its spelling.
 
+What each check covers beyond the one-line rule:
+
+- Check 1 admits only `bundle.json`, `records/<hex>.json` and
+  `bodies/<hex>`, as regular files with lowercase hex names; links are never
+  followed. Any other entry, a record file that no member pins, or a bundle
+  over the size limits is `bundle_invalid`. A file that is no longer the one
+  the listing admitted when it is read (another file, another size, not a
+  regular file, or a path or directory that is no longer the listed entry
+  after it is opened) also makes the bundle invalid; no read goes past the
+  listed size, and each file is read once. The bundle record is in stream `fuzzmuster.bundle`, its collection is
+  a `set` with closure claim `none` that pins each digest at most once (one
+  record file can match only one pin), and its record id names the plan of
+  the campaign it collects (`bundle-<hex>`). An invalid bundle is reported as
+  `bundle_invalid` alone, because its membership cannot be trusted.
+- Every JSON document is admitted only within a bounded subset before it is
+  canonicalised: I-JSON with no duplicate member names, where every number is
+  an integer literal within ±(2^53 − 1), within the size limit for its kind.
+  A member file outside that subset or limit has no digest to compare, and is
+  `record_invalid` (check 3); a missing file is `member_unresolved`, and an
+  admitted file whose digest differs from its pin is `member_digest_mismatch`.
+  A trusted plan outside the subset or its schema is a command error, not a
+  report.
+- Check 3 also holds a member to its pin (stream, record id, revision) and to
+  the stream and record id table above. Attempts are revision 1. A
+  superseding revision names the revision exactly one before it. Members are
+  campaign or attempt records only.
+- Check 6 also recomputes each disposition's task id; a mismatch is
+  `identity_mismatch` against the campaign record.
+- Check 3 also refuses an attempt that repeats a `finding_id`.
+- Check 8 also refuses a disposition that cites a pin that is not a member,
+  or the same attempt twice. A citation of a member already reported is not
+  judged again; the disposition's other citations and its state still are. Check 10 counts a citation only from a
+  disposition of the attempt's own job and task, and does not report an
+  attempt already reported for a conflict, a plan, job or identity mismatch,
+  or whose job's disposition is missing or duplicated.
+- Checks 7, 8 and 10 need exactly one campaign naming the trusted plan.
+  `campaign_duplicate` is reported once per campaign record.
+  `campaign_missing` and `body_unreferenced` are not reported while any
+  member could not be read, since that member may be the campaign or the
+  reference. Bodies that are referenced are still checked.
+- `body_digest_mismatch` names the first referencing record and no job: the
+  bytes may be shared across jobs.
+- Durations are compared as exact integer microseconds (durable-runner/v0),
+  not as strings.
+
 Reporting rules, so that one fault yields one problem:
 
 - A member that is unresolved, fails its digest or is not a valid record is
@@ -161,8 +206,8 @@ Reporting rules, so that one fault yields one problem:
 - A record that names a different plan is reported once as `plan_mismatch`.
   Its identities, citations, budget, limits and custody are not checked
   against the trusted plan.
-- `body_not_encrypted` is reported once per body, against the first member
-  that references it. `body_unreferenced` is a body that no member artifact
+- `body_not_encrypted` is reported once per body, against the first
+  referencing member whose reference is private and not encrypted. `body_unreferenced` is a body that no member artifact
   references; the problem names it by its byte digest (`body`), carries no
   record id, and comes last within check 4, by digest.
 - `public_custody_in_mutate` and `encryption_missing` are reported once per
@@ -306,7 +351,7 @@ durable-runner owner as feedback.
 | `budget.planned`, `budget.used`        | durable-runner/v0 duration               | Grammar only                                                                                                                                               |
 | `budget.reached`                       | local                                    |                                                                                                                                                            |
 | `worker_claims.platform`               | local                                    | Reported by the worker; labelled as a claim                                                                                                                |
-| `worker_claims.subject_binary`         | durable-record/v1 digest                 | Byte digest of the fuzz binary; a claim                                                                                                                    |
+| `worker_claims.subject_binary`         | durable-record/v1 digest                 | Byte digest of the fuzz binary; a claim. Required, so every metric names its build                                                                         |
 | `worker_claims.toolchain`              | local                                    | A claim                                                                                                                                                    |
 | `worker_claims.limits[]`               | local                                    | Control, value, `enforced_by`; a claim                                                                                                                     |
 | `worker_claims.started_at`, `ended_at` | durable-record/v1 instant                | A claim, like `produced_at`                                                                                                                                |

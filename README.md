@@ -7,11 +7,13 @@ project already uses.
 
 ## Status
 
-This repository is at its first step. The binary builds and implements three
-commands: `version` (with `--extended` and `--format json`), `envinfo` and
-`doctor`. `doctor` checks only fuzzmuster's own installation; it does not yet
-check fuzzing toolchains or host controls. The other commands in "What we are
-building" are not implemented yet. The draft formats for the project file,
+This repository is at an early step. The binary builds and implements four
+commands: `version` (with `--extended` and `--format json`), `envinfo`,
+`doctor` and `verify`. `doctor` checks only fuzzmuster's own installation; it
+does not yet check fuzzing toolchains or host controls. `verify` checks a
+result bundle against a trusted plan; nothing writes bundles yet, so it runs
+against the fixtures. The other commands in "What we are building" are not
+implemented yet. The draft formats for the project file,
 plan and result are in [docs/design/records-v0.md](docs/design/records-v0.md),
 with schemas, a synthetic example project and hand-checked fixtures.
 
@@ -69,10 +71,16 @@ tools that `make check` uses.
 
 ## Exit codes
 
-Codes follow the Fulmen exit-code catalog. Today: `0` success, `1` failure,
-`20` invalid configuration, `64` usage error (unknown command or flag, bad
-flag value, unexpected argument). Each new command will document which of
-its outcomes its exit code reports first.
+Codes follow the Fulmen exit-code catalog. Every command: `0` success, `1`
+failure, `20` invalid configuration, `64` usage error (unknown command or
+flag, bad flag value, unexpected argument).
+
+`verify` reports the first fact that is not clean, in this order: `63` the
+bundle is invalid, `91` an attempt reported a finding, `93` the bundle is
+valid but incomplete, `0` valid, complete and no finding. It returns `51`
+when the plan or bundle path does not exist and `60` when the plan cannot be
+used. The exit code is a summary; automation should read the report
+(`--format json`). See [docs/design/records-v0.md](docs/design/records-v0.md).
 
 ## Contributing and security
 

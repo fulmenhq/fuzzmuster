@@ -3,6 +3,7 @@ module github.com/fulmenhq/fuzzmuster
 go 1.26.9
 
 require (
+	github.com/3leaps/canonprims v0.1.5
 	github.com/fulmenhq/gofulmen v0.3.6
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
 	github.com/spf13/cobra v1.10.2

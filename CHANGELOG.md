@@ -8,6 +8,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `verify <bundle-dir> --plan <plan.json>`: checks a result bundle against a
+  trusted plan and reports validity, completeness and observations
+  separately (`--format json`, `schemas/fuzzmuster/v0/verify-report.schema.json`),
+  with exit codes 0, 91, 93 and 63. It reads only local files, admits only
+  the expected bundle entries and a bounded JSON subset, and never decrypts
+  or prints body bytes. JCS digests come from `github.com/3leaps/canonprims`.
+- The runtime schemas are embedded from `schemas/`; validation never reads
+  the working directory or the network.
+- An attempt record now requires `worker_claims.subject_binary`.
 - Draft v0 formats for the project file, plan and result bundle
   (`docs/design/records-v0.md`), with JSON schemas, a synthetic example
   project (`examples/toyparse`) and fixtures with hand-written expected

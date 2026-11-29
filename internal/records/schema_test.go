@@ -15,70 +15,29 @@ import (
 
 var root = filepath.Join("..", "..")
 
-const base = "https://schemas.fulmenhq.dev/fuzzmuster/v0/"
-
-// compiler registers the copied crucible schemas under their own $id and the
-// fuzzmuster v0 schemas under theirs, so every $ref resolves locally.
-func compiler(t *testing.T) *jsonschema.Compiler {
+// compileAll returns the schemas from the runtime validator, so the tests
+// exercise the embedded copies that verify resolves, with no file or network
+// loading.
+func compileAll(t *testing.T) testSchemas {
 	t.Helper()
-	c := jsonschema.NewCompiler()
-	c.Draft = jsonschema.Draft2020
-	add := func(path string) {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var head struct {
-			ID string `json:"$id"`
-		}
-		if err := json.Unmarshal(raw, &head); err != nil || head.ID == "" {
-			t.Fatalf("%s: no $id (%v)", path, err)
-		}
-		if err := c.AddResource(head.ID, strings.NewReader(string(raw))); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
+	v, err := NewValidator()
+	if err != nil {
+		t.Fatalf("schemas do not compile: %v", err)
 	}
-	for _, rel := range []string{
-		"durable-record/v1/record.schema.json",
-		"durable-runner/v0/task-definition.schema.json",
-		"record-collection/v0/record-collection.schema.json",
-	} {
-		add(filepath.Join(root, "schemas", "third_party", "crucible", "schemas", filepath.FromSlash(rel)))
+	return testSchemas{
+		project:    v.schemas[SchemaProject],
+		plan:       v.schemas[SchemaPlan],
+		manifest:   v.schemas[SchemaManifest],
+		campaign:   v.schemas[SchemaCampaign],
+		attempt:    v.schemas[SchemaAttempt],
+		report:     v.schemas[SchemaReport],
+		record:     v.schemas[SchemaRecord],
+		collection: v.schemas[SchemaCollection],
 	}
-	matches, err := filepath.Glob(filepath.Join(root, "schemas", "fuzzmuster", "v0", "*.schema.json"))
-	if err != nil || len(matches) == 0 {
-		t.Fatalf("no v0 schemas: %v", err)
-	}
-	for _, m := range matches {
-		add(m)
-	}
-	return c
 }
 
-type schemas struct {
+type testSchemas struct {
 	project, plan, manifest, campaign, attempt, report, record, collection *jsonschema.Schema
-}
-
-func compileAll(t *testing.T) schemas {
-	t.Helper()
-	c := compiler(t)
-	get := func(id string) *jsonschema.Schema {
-		s, err := c.Compile(id)
-		if err != nil {
-			t.Fatalf("%s does not compile: %v", id, err)
-		}
-		return s
-	}
-	return schemas{
-		project:    get(base + "project.schema.json"),
-		plan:       get(base + "plan.schema.json"),
-		manifest:   get(base + "seed-manifest.schema.json"),
-		campaign:   get(base + "campaign.schema.json"),
-		attempt:    get(base + "attempt.schema.json"),
-		report:     get(base + "verify-report.schema.json"),
-		record:     get("contract:durable-record/v1/record.schema.json"),
-		collection: get("contract:record-collection/v0/record-collection.schema.json"),
-	}
 }
 
 func readJSON(t *testing.T, path string) any {
@@ -365,6 +324,7 @@ func TestSchemasRefuseOneChangeRejects(t *testing.T) {
 			obj(d, "worker_claims")["started_at"] = "2026-11-26T10:00:00Z"
 		}},
 		{"attempt: zero attempt_n", s.attempt, attempt, func(d any) { obj(d)["attempt_n"] = 0 }},
+		{"attempt: no subject binary", s.attempt, attempt, func(d any) { delete(obj(d, "worker_claims"), "subject_binary") }},
 		{"attempt: artifact without custody", s.attempt, attempt, func(d any) { delete(obj(d, "artifacts", 0), "custody") }},
 	}
 	for _, r := range rejects {

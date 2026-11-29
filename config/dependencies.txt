@@ -6,6 +6,7 @@
 #
 # module                                    licence (SPDX)           used for
 github.com/fulmenhq/gofulmen                MIT                      app identity, logging, signals, exit codes, schema access
+github.com/3leaps/canonprims                MIT OR Apache-2.0        RFC 8785 canonical JSON for document digests (verify)
 github.com/fulmenhq/crucible                MIT AND CC0-1.0          schemas and catalogs embedded by gofulmen
 github.com/spf13/cobra                      Apache-2.0               command-line parsing
 github.com/spf13/pflag                      BSD-3-Clause             flags (cobra)

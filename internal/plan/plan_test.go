@@ -438,3 +438,32 @@ func TestPlansAreUsableByVerify(t *testing.T) {
 		}
 	}
 }
+
+// Refusals quote the value they refuse, cut to a bounded length.
+func TestRefusalMessages(t *testing.T) {
+	for _, tc := range []struct {
+		per  string
+		n    int64
+		want string
+	}{
+		// Admitted alone, past the ceiling once multiplied.
+		{"PT4503599627.370496S", 2, `budget "PT4503599627.370496S" for 2 jobs exceeds 2^53 - 1 microseconds`},
+		{"bad", 1, `budget: not a durable-runner/v0 duration: "bad"`},
+	} {
+		if _, err := multiply(tc.per, tc.n); err == nil || err.Error() != tc.want {
+			t.Errorf("multiply(%s, %d): %v, want %q", tc.per, tc.n, err, tc.want)
+		}
+	}
+	long := strings.Repeat("x", 300)
+	_, err := derive(t, example, long, Options{})
+	if want := `profile "` + long[:maxQuoted] + `..." is not defined in the project file`; err == nil || err.Error() != want {
+		t.Errorf("long profile name: %v", err)
+	}
+	// The plan schema bounds adapter_version; the command refuses a long
+	// one first, so only the planner's own check is reached here.
+	_, err = derive(t, example, "linux-mutate", Options{AdapterVersion: strings.Repeat("v", 5000)})
+	wantKind(t, err, Invalid, `derived plan does not match the plan schema: "`)
+	if len(err.Error()) > len(`derived plan does not match the plan schema: ""...`)+maxQuoted {
+		t.Errorf("schema refusal of %d bytes", len(err.Error()))
+	}
+}

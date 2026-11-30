@@ -56,7 +56,7 @@ a plan; %d an output file exists or cannot be written; %d usage.`,
 			}
 			switch {
 			case format != "text" && format != "json":
-				return &UsageError{fmt.Errorf("unsupported --format %q (use text or json)", format)}
+				return &UsageError{fmt.Errorf("unsupported --format %s (use text or json)", quoted(format))}
 			case profile == "":
 				return &UsageError{errors.New("--profile is required")}
 			case out == "":
@@ -165,16 +165,27 @@ type output struct {
 // published are named in the error and left alone: removing a file by name
 // cannot be made safe against a concurrent writer.
 func writeAll(outputs []output) error {
-	seen := map[string]bool{}
+	// Two outputs clash if they are in the same directory, however it is
+	// reached, under names that differ at most in case, which a
+	// case-insensitive file system treats as one.
+	type place struct {
+		dir  fs.FileInfo
+		name string
+		path string
+	}
+	var places []place
 	for _, o := range outputs {
-		abs, err := filepath.Abs(o.path)
+		dir, err := os.Stat(filepath.Dir(o.path))
 		if err != nil {
 			return &InputError{foundry.ExitFileWriteError, fmt.Errorf("output %s: %s", quoted(o.path), reason(err))}
 		}
-		if seen[abs] {
-			return &InputError{foundry.ExitFileWriteError, fmt.Errorf("output %s is named twice (--out is also a seed manifest)", quoted(o.path))}
+		name := filepath.Base(o.path)
+		for _, q := range places {
+			if os.SameFile(q.dir, dir) && strings.EqualFold(q.name, name) {
+				return &InputError{foundry.ExitFileWriteError, fmt.Errorf("output %s clashes with output %s (--out must not be a seed manifest)", quoted(o.path), quoted(q.path))}
+			}
 		}
-		seen[abs] = true
+		places = append(places, place{dir, name, o.path})
 	}
 	for _, o := range outputs {
 		_, err := os.Lstat(o.path)
@@ -204,33 +215,25 @@ func writeAll(outputs []output) error {
 	}
 	var published []string
 	for i, p := range pending {
-		beforePublish(p.Path)
-		err := p.Publish()
-		var left *outfile.LeftoverError
-		if err == nil || errors.As(err, &left) {
-			published = append(published, quoted(p.Path))
-		}
-		if err != nil {
+		if err := publish(p); err != nil {
 			for _, rest := range pending[i+1:] {
 				_ = rest.Discard()
 			}
+			// A *outfile.LeftoverError means this output was written; its
+			// message says so.
 			msg := fmt.Sprintf("output %s: %s", quoted(p.Path), writeReason(err))
-			earlier := published
-			if left != nil {
-				earlier = published[:len(published)-1] // this output, named above
-			}
-			if len(earlier) > 0 {
-				msg += "; already written by this run and left in place: " + strings.Join(earlier, ", ")
+			if len(published) > 0 {
+				msg += "; already written by this run and left in place: " + strings.Join(published, ", ")
 			}
 			return &InputError{foundry.ExitFileWriteError, errors.New(msg)}
 		}
+		published = append(published, quoted(p.Path))
 	}
 	return nil
 }
 
-// beforePublish is a test hook run just before an output is linked into
-// place.
-var beforePublish = func(string) {}
+// publish links an output into place; tests replace it to interfere.
+var publish = (*outfile.Pending).Publish
 
 func writeReason(err error) string {
 	var left *outfile.LeftoverError

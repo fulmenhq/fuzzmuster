@@ -1,6 +1,9 @@
 package records
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMicros(t *testing.T) {
 	for in, want := range map[string]int64{
@@ -35,6 +38,19 @@ func TestMicrosRefuses(t *testing.T) {
 	} {
 		if got, err := Micros(in); err == nil {
 			t.Errorf("Micros(%q) = %d, want a refusal", in, got)
+		}
+	}
+}
+
+// A refusal quotes a value of at most 64 bytes, and does not echo a longer
+// one.
+func TestMicrosRefusalMessages(t *testing.T) {
+	for in, want := range map[string]string{
+		"PT1X":                        `not a durable-runner/v0 duration: "PT1X"`,
+		"P" + strings.Repeat("1", 99): "not a durable-runner/v0 duration: longer than 64 bytes",
+	} {
+		if _, err := Micros(in); err == nil || err.Error() != want {
+			t.Errorf("Micros(%.10q...) = %v, want %q", in, err, want)
 		}
 	}
 }

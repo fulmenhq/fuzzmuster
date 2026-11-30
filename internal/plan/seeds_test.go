@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -335,5 +336,153 @@ func TestSeedPathLengthAndEmptySeed(t *testing.T) {
 	want := "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	if err != nil || len(m.Entries) != 1 || m.Entries[0].Length != 0 || m.Entries[0].Digest != want {
 		t.Fatalf("manifest %+v, %v", m, err)
+	}
+}
+
+// swapAround runs before just before the named entry is opened and after
+// just after, before it is described again: a swap that is undone in time
+// leaves the listed entry at its path, but the opened one is different. The
+// returned check fails if either step failed or did not run.
+func swapAround(t *testing.T, name string, before, after func() error) func() error {
+	t.Helper()
+	var setupErr error
+	var opened, done bool
+	beforeOpen = func(n string) {
+		if n == name && !opened {
+			opened = true
+			setupErr = before()
+		}
+	}
+	afterOpen = func(n string) {
+		if n == name && !done && setupErr == nil {
+			done = true
+			setupErr = after()
+		}
+	}
+	t.Cleanup(func() { beforeOpen, afterOpen = func(string) {}, func(string) {} })
+	return func() error {
+		if setupErr == nil && (!opened || !done) {
+			return errors.New("the swap did not run both before and after the open")
+		}
+		return setupErr
+	}
+}
+
+// A directory replaced by another real directory is refused: on Unix a
+// directory is the listed one only if it has the listed device and inode.
+func TestSeedDirectoryReplacedByDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory identity is checked on Unix")
+	}
+	none := func() error { return nil }
+	for name, tc := range map[string]struct {
+		entry         string
+		before, after func(dir string) error
+	}{
+		// With no identity check the walk would read the empty directory
+		// and silently drop sub/b.txt.
+		"directory, before it is opened": {"sub", func(d string) error {
+			p := filepath.Join(d, "seeds", "sub")
+			if err := os.Rename(p, filepath.Join(d, "moved-sub")); err != nil {
+				return err
+			}
+			return os.Mkdir(p, 0o755)
+		}, nil},
+		// b.txt itself is the listed file, moved into a new directory.
+		"middle directory, before a nested file is opened": {"b.txt", func(d string) error {
+			p := filepath.Join(d, "seeds", "sub")
+			moved := filepath.Join(d, "moved-sub")
+			if err := os.Rename(p, moved); err != nil {
+				return err
+			}
+			if err := os.Mkdir(p, 0o755); err != nil {
+				return err
+			}
+			return os.Rename(filepath.Join(moved, "b.txt"), filepath.Join(p, "b.txt"))
+		}, nil},
+		// The path names the listed directory again when it is described,
+		// but the one opened is the empty one.
+		"directory, swapped back after it is opened": {"sub", func(d string) error {
+			p := filepath.Join(d, "seeds", "sub")
+			if err := os.Rename(p, filepath.Join(d, "held")); err != nil {
+				return err
+			}
+			return os.Mkdir(p, 0o755)
+		}, func(d string) error {
+			p := filepath.Join(d, "seeds", "sub")
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			return os.Rename(filepath.Join(d, "held"), p)
+		}},
+		// A file of the same size and time, swapped back: only its
+		// identity tells the opened file from the listed one.
+		"file, swapped back after it is opened": {"a.txt", func(d string) error {
+			p := filepath.Join(d, "seeds", "a.txt")
+			listed, err := os.Stat(p)
+			if err != nil {
+				return err
+			}
+			if err := os.Rename(p, filepath.Join(d, "held")); err != nil {
+				return err
+			}
+			if err := os.WriteFile(p, []byte("seeds/a.txX"), 0o644); err != nil {
+				return err
+			}
+			return os.Chtimes(p, listed.ModTime(), listed.ModTime())
+		}, func(d string) error {
+			p := filepath.Join(d, "seeds", "a.txt")
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			return os.Rename(filepath.Join(d, "held"), p)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := seedTree(t)
+			after := none
+			if tc.after != nil {
+				after = func() error { return tc.after(dir) }
+			}
+			ran := swapAround(t, tc.entry, func() error { return tc.before(dir) }, after)
+			err := manifestOf(t, dir, "seeds")
+			if setupErr := ran(); setupErr != nil {
+				t.Fatal("cannot set up: ", setupErr)
+			}
+			wantKind(t, err, Invalid, "changed while it was read")
+		})
+	}
+}
+
+// The file limit applies per seed root, and is unreachable while the entry
+// limit is no higher; lowered alone, it is enforced.
+func TestSeedFileLimit(t *testing.T) {
+	saved := fileLimit
+	fileLimit = 1 // seeds/ holds a.txt and sub/b.txt
+	t.Cleanup(func() { fileLimit = saved })
+	wantKind(t, manifestOf(t, seedTree(t), "seeds"), Invalid, "more than 1 seed files below seeds")
+	fileLimit = 2
+	if err := manifestOf(t, seedTree(t), "seeds"); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+}
+
+// An unreadable seed is reported as such, not blamed on links.
+func TestSeedUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs file permissions that bind the test")
+	}
+	for _, p := range []string{"seeds/a.txt", "seeds/sub"} {
+		dir := seedTree(t)
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.Chmod(full, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(full, 0o755) })
+		err := manifestOf(t, dir, "seeds")
+		wantKind(t, err, Invalid, "permission denied")
+		if strings.Contains(err.Error(), "link") {
+			t.Errorf("%s: %v", p, err)
+		}
 	}
 }

@@ -63,7 +63,7 @@ path does not exist; %d the plan cannot be used; %d usage.`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "text" && format != "json" {
-				return &UsageError{fmt.Errorf("unsupported --format %q (use text or json)", format)}
+				return &UsageError{fmt.Errorf("unsupported --format %s (use text or json)", quoted(format))}
 			}
 			if planPath == "" {
 				return &UsageError{errors.New("--plan is required: the trusted plan to verify against")}

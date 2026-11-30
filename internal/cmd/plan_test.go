@@ -13,6 +13,7 @@ import (
 	"github.com/fulmenhq/gofulmen/foundry"
 
 	"github.com/fulmenhq/fuzzmuster/internal/canonjson"
+	"github.com/fulmenhq/fuzzmuster/internal/outfile"
 	"github.com/fulmenhq/fuzzmuster/internal/records"
 )
 
@@ -183,12 +184,13 @@ func TestPlanLaterLinkFailureNamesWrittenOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "plan.json")
-	beforePublish = func(p string) {
-		if p == out {
+	publish = func(p *outfile.Pending) error {
+		if p.Path == out {
 			_ = os.WriteFile(out, []byte("theirs"), 0o644)
 		}
+		return p.Publish()
 	}
-	t.Cleanup(func() { beforePublish = func(string) {} })
+	t.Cleanup(func() { publish = (*outfile.Pending).Publish })
 	r := runWith(t, fixtureInfo(), nil, planArgs(out, "--revision", fixtureRevision, "--seed-manifests", manifests)...)
 	if r.code != foundry.ExitFileWriteError || !strings.Contains(r.err.Error(), "left in place") || !strings.Contains(r.err.Error(), "parse_stream.json") {
 		t.Fatalf("exit %d, err %v", r.code, r.err)
@@ -209,8 +211,9 @@ func TestPlanLaterLinkFailureNamesWrittenOutputs(t *testing.T) {
 	}
 }
 
-// A failure before any output is linked publishes nothing.
-func TestPlanPrepareFailurePublishesNothing(t *testing.T) {
+// An output whose directory does not exist is refused before anything is
+// written.
+func TestPlanMissingOutputDirectoryPublishesNothing(t *testing.T) {
 	dir := t.TempDir()
 	manifests := filepath.Join(dir, "m")
 	if err := os.Mkdir(manifests, 0o755); err != nil {
@@ -256,9 +259,8 @@ func TestPlanRefusalQuotesTheValue(t *testing.T) {
 	}
 }
 
-// Outputs are readable by all, like a file made with the usual umask; and
-// an output named twice is refused before anything is written.
-func TestPlanOutputModeAndDuplicateNames(t *testing.T) {
+// Outputs have the mode of any new file the user creates.
+func TestPlanOutputMode(t *testing.T) {
 	dir := t.TempDir()
 	manifests := filepath.Join(dir, "m")
 	if err := os.Mkdir(manifests, 0o755); err != nil {
@@ -268,20 +270,128 @@ func TestPlanOutputModeAndDuplicateNames(t *testing.T) {
 	if r := runWith(t, fixtureInfo(), nil, planArgs(out, "--revision", fixtureRevision, "--seed-manifests", manifests, "--adapter-version", strings.Repeat("v", 64))...); r.code != 0 {
 		t.Fatalf("exit %d, err %v", r.code, r.err)
 	}
-	if runtime.GOOS != "windows" {
-		for _, p := range []string{out, filepath.Join(manifests, "parse_record.json")} {
-			if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o644 {
-				t.Errorf("%s: mode %v, %v", p, info.Mode().Perm(), err)
+	usual := filepath.Join(dir, "usual")
+	if err := os.WriteFile(usual, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(usual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{out, filepath.Join(manifests, "parse_record.json")} {
+		if info, err := os.Stat(p); err != nil || info.Mode() != want.Mode() {
+			t.Errorf("%s: mode %v, want %v (%v)", p, info.Mode(), want.Mode(), err)
+		}
+	}
+}
+
+// An output named twice is refused before anything is written: by the same
+// path, through a linked directory, or in another case.
+func TestPlanDuplicateOutputNames(t *testing.T) {
+	for name, clash := range map[string]func(t *testing.T, manifests string) string{
+		"same path":  func(_ *testing.T, m string) string { return filepath.Join(m, "parse_record.json") },
+		"other case": func(_ *testing.T, m string) string { return filepath.Join(m, "PARSE_RECORD.json") },
+		"through a linked directory": func(t *testing.T, m string) string {
+			link := filepath.Join(t.TempDir(), "alias")
+			if err := os.Symlink(m, link); err != nil {
+				t.Skip("cannot make a symlink: ", err)
+			}
+			return filepath.Join(link, "parse_record.json")
+		},
+		"through dot-dot": func(_ *testing.T, m string) string {
+			return filepath.Join(m, "..", filepath.Base(m), "parse_record.json")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manifests := t.TempDir()
+			out := clash(t, manifests)
+			r := runWith(t, fixtureInfo(), nil, "plan", "--profile", "linux-mutate", "--project", filepath.Join(example, "fuzzmuster.yaml"),
+				"--out", out, "--revision", fixtureRevision, "--seed-manifests", manifests)
+			if r.code != foundry.ExitFileWriteError || !strings.Contains(r.err.Error(), "clashes with output") {
+				t.Fatalf("exit %d, err %v", r.code, r.err)
+			}
+			if entries, _ := os.ReadDir(manifests); len(entries) != 0 {
+				t.Fatalf("outputs written: %d", len(entries))
+			}
+		})
+	}
+}
+
+// Outputs of the same name in different directories are not a clash.
+func TestPlanSameNameInOtherDirectoryIsAllowed(t *testing.T) {
+	manifests := t.TempDir()
+	out := filepath.Join(t.TempDir(), "parse_record.json")
+	r := runWith(t, fixtureInfo(), nil, planArgs(out, "--revision", fixtureRevision, "--seed-manifests", manifests)...)
+	if r.code != 0 {
+		t.Fatalf("exit %d, err %v", r.code, r.err)
+	}
+	for _, p := range []string{out, filepath.Join(manifests, "parse_record.json")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// An output written but whose temporary file stays is reported once, with
+// the outputs written before it; later outputs are not written and leave
+// no temporary file.
+func TestPlanLeftoverTemporary(t *testing.T) {
+	dir := t.TempDir()
+	manifests := filepath.Join(dir, "m")
+	if err := os.Mkdir(manifests, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "plan.json")
+	second := filepath.Join(manifests, "parse_stream.json")
+	publish = func(p *outfile.Pending) error {
+		err := p.Publish()
+		if err == nil && p.Path == second {
+			return &outfile.LeftoverError{Temp: "tmpname", Err: errors.New("removal refused")}
+		}
+		return err
+	}
+	t.Cleanup(func() { publish = (*outfile.Pending).Publish })
+	r := runWith(t, fixtureInfo(), nil, planArgs(out, "--revision", fixtureRevision, "--seed-manifests", manifests)...)
+	want := `output "` + second + `": "written, but the temporary file tmpname could not be removed: removal refused"; ` +
+		`already written by this run and left in place: "` + filepath.Join(manifests, "parse_record.json") + `"`
+	if r.code != foundry.ExitFileWriteError || r.err.Error() != want {
+		t.Fatalf("exit %d, err\n%v\nwant\n%s", r.code, r.err, want)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("an output after the failure was written")
+	}
+	for _, d := range []string{dir, manifests} {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".fuzzmuster-") {
+				t.Fatalf("temporary file left: %s", e.Name())
 			}
 		}
 	}
-	other := t.TempDir()
-	clash := filepath.Join(other, "parse_record.json")
-	r := runWith(t, fixtureInfo(), nil, planArgs(clash, "--revision", fixtureRevision, "--seed-manifests", other)...)
-	if r.code != foundry.ExitFileWriteError || !strings.Contains(r.err.Error(), "named twice") {
+}
+
+// A failure while writing the temporary files publishes nothing.
+func TestPlanUnwritableDirectoryPublishesNothing(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs directory permissions that bind the test")
+	}
+	dir := t.TempDir()
+	manifests := filepath.Join(dir, "m")
+	locked := filepath.Join(dir, "locked")
+	for _, d := range []string{manifests, locked} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	r := runWith(t, fixtureInfo(), nil, planArgs(filepath.Join(locked, "plan.json"), "--revision", fixtureRevision, "--seed-manifests", manifests)...)
+	if r.code != foundry.ExitFileWriteError || !strings.Contains(r.err.Error(), "permission denied") {
 		t.Fatalf("exit %d, err %v", r.code, r.err)
 	}
-	if entries, _ := os.ReadDir(other); len(entries) != 0 {
-		t.Fatalf("outputs written: %d", len(entries))
+	if entries, _ := os.ReadDir(manifests); len(entries) != 0 {
+		t.Fatalf("outputs left behind: %d", len(entries))
 	}
 }

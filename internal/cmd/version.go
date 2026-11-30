@@ -68,7 +68,7 @@ schemas/fuzzmuster/v0/version.schema.json.`,
 			case "json":
 				return writeVersionJSON(out, name, info, extended)
 			default:
-				return &UsageError{fmt.Errorf("unsupported --format %q (use text or json)", format)}
+				return &UsageError{fmt.Errorf("unsupported --format %s (use text or json)", quoted(format))}
 			}
 		},
 	}

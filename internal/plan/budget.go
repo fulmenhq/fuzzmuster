@@ -29,13 +29,13 @@ var units = []struct {
 func multiply(per string, n int64) (string, error) {
 	us, err := records.Micros(per)
 	if err != nil {
-		return "", invalid("budget %q: %v", per, err)
+		return "", invalid("budget: %v", err)
 	}
 	if n < 1 {
 		return "", invalid("no jobs to budget")
 	}
 	if us > maxMicros/n {
-		return "", invalid("budget %q for %d jobs exceeds 2^53 - 1 microseconds", per, n)
+		return "", invalid("budget %s for %d jobs exceeds 2^53 - 1 microseconds", quote(per), n)
 	}
 	total := us * n
 	// The grammar puts M only after T, so a letter's presence names its unit.
@@ -55,5 +55,5 @@ func multiply(per string, n int64) (string, error) {
 		}
 		return out, nil
 	}
-	return "", invalid("budget %q has no unit", per)
+	return "", invalid("budget %s has no unit", quote(per))
 }

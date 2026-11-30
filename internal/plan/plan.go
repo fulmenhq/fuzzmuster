@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/fulmenhq/fuzzmuster/internal/canonjson"
 	"github.com/fulmenhq/fuzzmuster/internal/project"
@@ -36,6 +37,17 @@ func invalid(format string, a ...any) error {
 	return &Error{Invalid, fmt.Sprintf(format, a...)}
 }
 
+// maxQuoted bounds a value quoted in a refusal, in bytes.
+const maxQuoted = 200
+
+// quote quotes a value for a refusal, cut to maxQuoted bytes.
+func quote(s string) string {
+	if len(s) > maxQuoted {
+		s = s[:maxQuoted] + "..."
+	}
+	return strconv.Quote(s)
+}
+
 var engines = map[string]string{"cargo-fuzz": "libfuzzer", "go-native": "go-fuzz-native"}
 
 // Selection is a profile checked against the v0 plan producer's rules, with
@@ -54,7 +66,7 @@ type Selection struct {
 func Select(p *project.Project, name string) (*Selection, error) {
 	prof, ok := p.Profiles[name]
 	if !ok {
-		return nil, invalid("profile %q is not defined in the project file", name)
+		return nil, invalid("profile %s is not defined in the project file", quote(name))
 	}
 	switch {
 	case prof.Mode != "mutate":
@@ -235,14 +247,14 @@ func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
 	// The plan must be one the verifier accepts as trusted input.
 	doc, err := canonjson.Parse(raw, 16<<20)
 	if err != nil {
-		return nil, invalid("derived plan is outside the admitted JSON subset: %q", err.Error())
+		return nil, invalid("derived plan is outside the admitted JSON subset: %s", quote(err.Error()))
 	}
 	val, err := records.NewValidator()
 	if err != nil {
 		return nil, err
 	}
 	if err := val.Validate(records.SchemaPlan, doc.Value); err != nil {
-		return nil, invalid("derived plan does not match the plan schema: %q", err.Error())
+		return nil, invalid("derived plan does not match the plan schema: %s", quote(err.Error()))
 	}
 	return &Result{Plan: raw, Digest: doc.Digest, Manifests: manifests}, nil
 }

@@ -1,0 +1,256 @@
+// Package plan derives a fuzzmuster plan from a project file, one of its
+// profiles, the seed directories and a revision. The derivation is
+// deterministic: the same inputs give the same plan and plan digest. See
+// docs/design/records-v0.md, "Deriving a plan".
+package plan
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	"github.com/fulmenhq/fuzzmuster/internal/canonjson"
+	"github.com/fulmenhq/fuzzmuster/internal/project"
+	"github.com/fulmenhq/fuzzmuster/internal/records"
+)
+
+// Kind classifies a refusal so the command can choose its exit code.
+type Kind int
+
+const (
+	// Invalid is input that cannot produce a plan.
+	Invalid Kind = iota
+	// MissingSeedDir is a declared seed directory that does not exist.
+	MissingSeedDir
+)
+
+// Error is a refusal to derive a plan.
+type Error struct {
+	Kind Kind
+	Msg  string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+func invalid(format string, a ...any) error {
+	return &Error{Invalid, fmt.Sprintf(format, a...)}
+}
+
+var engines = map[string]string{"cargo-fuzz": "libfuzzer", "go-native": "go-fuzz-native"}
+
+// Selection is a profile checked against the v0 plan producer's rules, with
+// the targets it runs.
+type Selection struct {
+	project *project.Project
+	name    string
+	profile project.Profile
+	targets []project.Target // sorted by name
+	adapter string
+}
+
+// Select checks the named profile. v0 plans cover a mutate profile with a
+// platform and a toolchain, whose targets share one adapter, and whose
+// toolchain names that adapter's toolchain.
+func Select(p *project.Project, name string) (*Selection, error) {
+	prof, ok := p.Profiles[name]
+	if !ok {
+		return nil, invalid("profile %q is not defined in the project file", name)
+	}
+	switch {
+	case prof.Mode != "mutate":
+		return nil, invalid("profile %s is a %s profile; v0 plans cover mutate profiles only", name, prof.Mode)
+	case prof.Platform == nil:
+		return nil, invalid("profile %s has no platform; a plan needs one", name)
+	case prof.Toolchain == nil:
+		return nil, invalid("profile %s has no toolchain; a plan needs one", name)
+	}
+	byName := map[string]project.Target{}
+	for _, t := range p.Targets {
+		byName[t.Name] = t
+	}
+	var targets []project.Target
+	if prof.Targets == nil {
+		targets = append(targets, p.Targets...)
+	} else {
+		for _, n := range prof.Targets {
+			targets = append(targets, byName[n])
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].Name < targets[j].Name })
+	adapter := targets[0].Adapter
+	for _, t := range targets[1:] {
+		if t.Adapter != adapter {
+			return nil, invalid("profile %s mixes the %s and %s adapters; a plan has one toolchain", name, adapter, t.Adapter)
+		}
+	}
+	tc := prof.Toolchain
+	switch {
+	case adapter == "cargo-fuzz" && (tc.Rust == "" || tc.Go != ""):
+		return nil, invalid("profile %s runs cargo-fuzz targets, so its toolchain must name rust and only rust", name)
+	case adapter == "go-native" && (tc.Go == "" || tc.Rust != ""):
+		return nil, invalid("profile %s runs go-native targets, so its toolchain must name go and only go", name)
+	}
+	return &Selection{project: p, name: name, profile: prof, targets: targets, adapter: adapter}, nil
+}
+
+// Options are the inputs that do not come from the project file.
+type Options struct {
+	FileDigest     string // byte digest of the project file
+	Revision       string // full lowercase commit id
+	AdapterVersion string // optional
+	Budget         string // optional override of the profile's per_target
+}
+
+// Result is a derived plan.
+type Result struct {
+	Plan      []byte            // the plan, indented, with a final newline
+	Digest    string            // the plan's document digest
+	Manifests map[string][]byte // job id -> seed manifest, indented
+}
+
+type control struct {
+	Control   string `json:"control"`
+	Duration  string `json:"duration,omitempty"`
+	Mebibytes *int64 `json:"mebibytes,omitempty"`
+}
+
+type job struct {
+	JobID    string `json:"job_id"`
+	Target   string `json:"target"`
+	Entry    string `json:"entry"`
+	Required bool   `json:"required"`
+	Budget   string `json:"budget"`
+	Seeds    struct {
+		ManifestDigest string `json:"manifest_digest"`
+		Count          int64  `json:"count"`
+	} `json:"seeds"`
+}
+
+type document struct {
+	V       int    `json:"v"`
+	Kind    string `json:"kind"`
+	Project struct {
+		Name       string `json:"name"`
+		FileDigest string `json:"file_digest"`
+	} `json:"project"`
+	Source struct {
+		VCS      string `json:"vcs"`
+		Revision string `json:"revision"`
+	} `json:"source"`
+	Profile struct {
+		Name string `json:"name"`
+		Mode string `json:"mode"`
+	} `json:"profile"`
+	Platform struct {
+		OS   string `json:"os"`
+		Arch string `json:"arch"`
+	} `json:"platform"`
+	Toolchain struct {
+		Adapter        string `json:"adapter"`
+		AdapterVersion string `json:"adapter_version,omitempty"`
+		Engine         string `json:"engine"`
+		Toolchain      string `json:"toolchain,omitempty"`
+		Sanitizer      string `json:"sanitizer,omitempty"`
+	} `json:"toolchain"`
+	RequiredControls []control `json:"required_controls"`
+	Budget           struct {
+		PerJob string `json:"per_job"`
+		Total  string `json:"total"`
+	} `json:"budget"`
+	Jobs []job `json:"jobs"`
+}
+
+// Build derives the plan, reading each selected target's seeds from seeds.
+func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
+	perTarget := s.profile.Budget.PerTarget
+	if o.Budget != "" {
+		perTarget = o.Budget
+	}
+	total, err := multiply(perTarget, int64(len(s.targets)))
+	if err != nil {
+		return nil, err
+	}
+
+	var d document
+	d.V, d.Kind = 0, "fuzzmuster.plan"
+	d.Project.Name, d.Project.FileDigest = s.project.Name, o.FileDigest
+	d.Source.VCS, d.Source.Revision = "git", o.Revision
+	d.Profile.Name, d.Profile.Mode = s.name, s.profile.Mode
+	d.Platform.OS, d.Platform.Arch = s.profile.Platform.OS, s.profile.Platform.Arch
+	tc := &d.Toolchain
+	tc.Adapter, tc.AdapterVersion, tc.Engine = s.adapter, o.AdapterVersion, engines[s.adapter]
+	tc.Toolchain = s.profile.Toolchain.Rust + s.profile.Toolchain.Go // exactly one is set
+	tc.Sanitizer = s.profile.Toolchain.Sanitizer
+
+	d.RequiredControls = []control{}
+	for _, c := range s.profile.Requires {
+		// The schema checks a duration's grammar; its value must also be
+		// within the durable-runner ceiling, as verify requires.
+		if c.Duration != "" {
+			if _, err := records.Micros(c.Duration); err != nil {
+				return nil, invalid("control %s: %v", c.Control, err)
+			}
+		}
+		d.RequiredControls = append(d.RequiredControls, control{c.Control, c.Duration, c.Mebibytes})
+	}
+	sort.Slice(d.RequiredControls, func(i, j int) bool { return d.RequiredControls[i].Control < d.RequiredControls[j].Control })
+	d.Budget.PerJob, d.Budget.Total = perTarget, total
+
+	// Each seed root is digested and serialized once; jobs sharing a root
+	// share the result, so retained manifest data is bounded by the seed
+	// walk's entry limit, not multiplied by the number of jobs.
+	type pinned struct {
+		digest string
+		count  int64
+		raw    []byte
+	}
+	byRoot := map[string]*pinned{}
+	manifests := map[string][]byte{}
+	for _, t := range s.targets {
+		pin, ok := byRoot[t.Seeds]
+		if !ok {
+			m, err := seeds.Manifest(t.Seeds)
+			if err != nil {
+				return nil, err
+			}
+			pin = &pinned{count: int64(len(m.Entries))}
+			if pin.digest, err = canonjson.Digest(m); err != nil {
+				return nil, err
+			}
+			if pin.raw, err = indent(m); err != nil {
+				return nil, err
+			}
+			byRoot[t.Seeds] = pin
+		}
+		j := job{JobID: t.Name, Target: t.Name, Entry: t.Entry, Required: true, Budget: perTarget}
+		j.Seeds.ManifestDigest, j.Seeds.Count = pin.digest, pin.count
+		d.Jobs = append(d.Jobs, j)
+		manifests[t.Name] = pin.raw
+	}
+
+	raw, err := indent(d)
+	if err != nil {
+		return nil, err
+	}
+	// The plan must be one the verifier accepts as trusted input.
+	doc, err := canonjson.Parse(raw, 16<<20)
+	if err != nil {
+		return nil, invalid("derived plan is outside the admitted JSON subset: %q", err.Error())
+	}
+	val, err := records.NewValidator()
+	if err != nil {
+		return nil, err
+	}
+	if err := val.Validate(records.SchemaPlan, doc.Value); err != nil {
+		return nil, invalid("derived plan does not match the plan schema: %q", err.Error())
+	}
+	return &Result{Plan: raw, Digest: doc.Digest, Manifests: manifests}, nil
+}
+
+func indent(v any) ([]byte, error) {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}

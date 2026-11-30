@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.fulmenhq.dev/fuzzmuster/v0/plan-output.schema.json",
+  "title": "fuzzmuster plan output",
+  "description": "Output of `fuzzmuster plan --format json`. The plan itself is written to the --out file; this names its document digest, which is what a verifier and a run are bound to. The file's bytes are not a contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan_digest"
+  ],
+  "properties": {
+    "plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    }
+  }
+}

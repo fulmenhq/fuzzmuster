@@ -7,12 +7,13 @@ project already uses.
 
 ## Status
 
-This repository is at an early step. The binary builds and implements four
+This repository is at an early step. The binary builds and implements five
 commands: `version` (with `--extended` and `--format json`), `envinfo`,
-`doctor` and `verify`. `doctor` checks only fuzzmuster's own installation; it
+`doctor`, `plan` and `verify`. `doctor` checks only fuzzmuster's own installation; it
 does not yet check fuzzing toolchains or host controls. `verify` checks a
 result bundle against a trusted plan; nothing writes bundles yet, so it runs
-against the fixtures. The other commands in "What we are building" are not
+against the fixtures. `plan` derives a plan from a mutate profile and a
+revision you name, for example `--revision "$(git rev-parse HEAD)"`. The other commands in "What we are building" are not
 implemented yet. The draft formats for the project file,
 plan and result are in [docs/design/records-v0.md](docs/design/records-v0.md),
 with schemas, a synthetic example project and hand-checked fixtures.
@@ -74,6 +75,10 @@ tools that `make check` uses.
 Codes follow the Fulmen exit-code catalog. Every command: `0` success, `1`
 failure, `20` invalid configuration, `64` usage error (unknown command or
 flag, bad flag value, unexpected argument).
+
+`plan` returns `51` when the project file does not exist, `52` when a seed
+directory does not exist, `60` when the project, profile or seeds cannot
+produce a plan, and `54` when an output file exists or cannot be written.
 
 `verify` reports the first fact that is not clean, in this order: `63` the
 bundle is invalid, `91` an attempt reported a finding, `93` the bundle is

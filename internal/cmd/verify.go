@@ -104,8 +104,15 @@ path does not exist; %d the plan cannot be used; %d usage.`,
 // readPlan reads the trusted plan, refusing anything but a regular file
 // within the plan size limit.
 func readPlan(path string) ([]byte, error) {
+	return readInput("plan", path, verify.MaxPlanBytes)
+}
+
+// readInput reads an operator's input file, following a link to it but
+// refusing anything that is not a regular file, and anything over max
+// bytes. The open does not block on a FIFO.
+func readInput(what, path string, max int) ([]byte, error) {
 	fail := func(code int, why string) error {
-		return &InputError{code, fmt.Errorf("plan %s: %s", quoted(path), why)}
+		return &InputError{code, fmt.Errorf("%s %s: %s", what, quoted(path), why)}
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
@@ -119,12 +126,12 @@ func readPlan(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fail(foundry.ExitDataInvalid, "not a regular file")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, verify.MaxPlanBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
 	if err != nil {
 		return nil, fail(foundry.ExitDataInvalid, reason(err))
 	}
-	if len(raw) > verify.MaxPlanBytes {
-		return nil, fail(foundry.ExitDataInvalid, fmt.Sprintf("larger than %d bytes", verify.MaxPlanBytes))
+	if len(raw) > max {
+		return nil, fail(foundry.ExitDataInvalid, fmt.Sprintf("larger than %d bytes", max))
 	}
 	return raw, nil
 }

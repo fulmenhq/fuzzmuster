@@ -23,6 +23,7 @@ const (
 	SchemaCampaign   = v0 + "campaign.schema.json"
 	SchemaAttempt    = v0 + "attempt.schema.json"
 	SchemaReport     = v0 + "verify-report.schema.json"
+	SchemaPlanOutput = v0 + "plan-output.schema.json"
 	SchemaRecord     = "contract:durable-record/v1/record.schema.json"
 	SchemaCollection = "contract:record-collection/v0/record-collection.schema.json"
 )
@@ -39,6 +40,7 @@ var embedded = []string{
 	"fuzzmuster/v0/campaign.schema.json",
 	"fuzzmuster/v0/attempt.schema.json",
 	"fuzzmuster/v0/verify-report.schema.json",
+	"fuzzmuster/v0/plan-output.schema.json",
 }
 
 // Validator checks decoded JSON values against the v0 schemas.
@@ -75,7 +77,7 @@ func compile(fsys fs.FS) (*Validator, error) {
 		}
 	}
 	v := &Validator{schemas: map[string]*jsonschema.Schema{}}
-	for _, id := range []string{SchemaProject, SchemaPlan, SchemaManifest, SchemaCampaign, SchemaAttempt, SchemaReport, SchemaRecord, SchemaCollection} {
+	for _, id := range []string{SchemaProject, SchemaPlan, SchemaManifest, SchemaCampaign, SchemaAttempt, SchemaReport, SchemaPlanOutput, SchemaRecord, SchemaCollection} {
 		s, err := c.Compile(id)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", id, err)

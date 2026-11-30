@@ -187,7 +187,10 @@ func regularInfo(e fs.DirEntry) (fs.FileInfo, error) {
 
 // openListed opens a file the listing admitted and refuses it, with
 // errChanged, unless it is still a regular file and the same file (where the
-// platform can tell) with the same size and modification time.
+// platform can tell) with the same size and modification time. Any failure
+// to open a listed file is errChanged too: the listing saw a regular file
+// there, so a file that is now missing, a link out of the root, a link loop
+// or a file that cannot be opened is no longer the file it admitted.
 //
 // The open follows links inside the root, so afterwards the path itself and
 // its directory are described without following a final link and must still
@@ -197,10 +200,7 @@ func regularInfo(e fs.DirEntry) (fs.FileInfo, error) {
 func (inv inventory) openListed(fsys fs.FS, path string, listed fs.FileInfo) (fs.File, error) {
 	f, err := fsys.Open(path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errChanged
-		}
-		return nil, err
+		return nil, errChanged
 	}
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != listed.Size() ||

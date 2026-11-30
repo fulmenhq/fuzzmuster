@@ -108,7 +108,10 @@ the previous one.
 ## Verification rules
 
 `verify <bundle> --plan <trusted plan>` reads only local files and never uses
-the network. It checks, in this order, and reports every problem it finds:
+the network. The trusted plan is the operator's own file: `--plan` follows a
+symbolic link to it, and what it names must be a regular file within 16 MiB.
+The bundle is the untrusted input, and no link in it is followed. `verify`
+checks, in this order, and reports every problem it finds:
 
 1. `bundle.json` is a valid durable-record/v1 record whose payload is a valid
    record-collection/v0 `set` (canonical order, `member_count`, no repeats)
@@ -161,9 +164,11 @@ What each check covers beyond the one-line rule:
   followed. Any other entry, a record file that no member pins, or a bundle
   over the size limits is `bundle_invalid`. A file that is no longer the one
   the listing admitted when it is read (another file, another size, not a
-  regular file, or a path or directory that is no longer the listed entry
-  after it is opened) also makes the bundle invalid; no read goes past the
-  listed size, and each file is read once. The bundle record is in stream `fuzzmuster.bundle`, its collection is
+  regular file, a file that can no longer be opened for any reason, or a path
+  or directory that is no longer the listed entry after it is opened) also
+  makes the bundle invalid; no read goes past the listed size, and each file
+  is read once. On Windows the listing carries no file identity, so the same
+  file means the same type, size and modification time. The bundle record is in stream `fuzzmuster.bundle`, its collection is
   a `set` with closure claim `none` that pins each digest at most once (one
   record file can match only one pin), and its record id names the plan of
   the campaign it collects (`bundle-<hex>`). An invalid bundle is reported as

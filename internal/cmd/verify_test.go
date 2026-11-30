@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/fulmenhq/fuzzmuster/internal/records"
+	"github.com/fulmenhq/fuzzmuster/internal/verify"
 )
 
 var cases = filepath.Join("..", "..", "testdata", "fixtures", "v0", "cases")
@@ -173,5 +175,47 @@ func TestVerifyPlanFIFORefused(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("verify blocked on a FIFO plan")
+	}
+}
+
+// The plan is read up to MaxPlanBytes, whitespace included, and refused one
+// byte over.
+func TestVerifyPlanSizeLimitBoundary(t *testing.T) {
+	plan, err := os.ReadFile(filepath.Join(plans, "toyparse-linux-mutate.plan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for size, want := range map[int]int{
+		verify.MaxPlanBytes:     foundry.ExitSuccess,
+		verify.MaxPlanBytes + 1: foundry.ExitDataInvalid,
+	} {
+		path := filepath.Join(t.TempDir(), "plan.json")
+		padded := append(append([]byte{}, plan...), bytes.Repeat([]byte(" "), size-len(plan))...)
+		if err := os.WriteFile(path, padded, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := runWith(t, fixtureInfo(), nil, "verify", filepath.Join(cases, "complete-clean", "bundle"), "--plan", path)
+		if r.code != want {
+			t.Errorf("%d bytes: exit %d, want %d (err %v)", size, r.code, want, r.err)
+		}
+	}
+}
+
+// --plan is the operator's own file, and a symbolic link to it is followed.
+func TestVerifyPlanSymlinkFollowed(t *testing.T) {
+	target, err := filepath.Abs(filepath.Join(plans, "toyparse-linux-mutate.plan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need privileges on this Windows host")
+		}
+		t.Fatal(err)
+	}
+	r := runWith(t, fixtureInfo(), nil, "verify", filepath.Join(cases, "complete-clean", "bundle"), "--plan", link)
+	if r.code != foundry.ExitSuccess {
+		t.Fatalf("exit %d: %v", r.code, r.err)
 	}
 }

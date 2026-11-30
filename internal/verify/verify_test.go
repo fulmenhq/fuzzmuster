@@ -326,6 +326,7 @@ func TestRecordEnvelopeRules(t *testing.T) {
 		},
 		"attempt record id": func(a map[string]any) { a["record_id"] = "attempt-" + strings.Repeat("3", 64) },
 		"attempt stream":    func(a map[string]any) { a["stream"] = "fuzzmuster.other" },
+		"unknown member":    func(a map[string]any) { a["unadmitted"] = true },
 		"unknown contract":  func(a map[string]any) { a["payload_contract"] = "contract: other/v0" },
 		"body, no payload": func(a map[string]any) {
 			delete(a, "payload")
@@ -468,13 +469,14 @@ func TestUnusablePlan(t *testing.T) {
 	dupJob["jobs"] = append(jobs, jobs[0])
 	dupRaw, _ := json.Marshal(dupJob)
 	for name, raw := range map[string][]byte{
-		"not json":       []byte("{"),
-		"duplicate key":  append([]byte(`{"v":0,`), good[1:]...),
-		"schema":         bytes.Replace(good, []byte(`"fuzzmuster.plan"`), []byte(`"other"`), 1),
-		"duplicate job":  dupRaw,
-		"fraction":       bytes.Replace(good, []byte(`"count": 3`), []byte(`"count": 3.0`), 1),
-		"oversize":       append(good, bytes.Repeat([]byte(" "), MaxPlanBytes)...),
-		"unsafe integer": bytes.Replace(good, []byte(`"mebibytes": 1024`), []byte(`"mebibytes": 9007199254740993`), 1),
+		"not json":                      []byte("{"),
+		"duplicate key":                 append([]byte(`{"v":0,`), good[1:]...),
+		"schema":                        bytes.Replace(good, []byte(`"fuzzmuster.plan"`), []byte(`"other"`), 1),
+		"duplicate job":                 dupRaw,
+		"fraction":                      bytes.Replace(good, []byte(`"count": 3`), []byte(`"count": 3.0`), 1),
+		"oversize":                      append(good, bytes.Repeat([]byte(" "), MaxPlanBytes)...),
+		"unsafe integer":                bytes.Replace(good, []byte(`"mebibytes": 1024`), []byte(`"mebibytes": 9007199254740993`), 1),
+		"control duration out of range": bytes.Replace(good, []byte(`"PT10S"`), []byte(`"P9999999999999W"`), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if bytes.Equal(raw, good) {
@@ -603,6 +605,9 @@ func (c changingFS) Open(name string) (fs.File, error) {
 	if _, ok := c.swapped["gone:"+name]; ok {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
+	if _, ok := c.swapped["denied:"+name]; ok {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
 	return c.base.Open(name)
 }
 
@@ -624,6 +629,8 @@ func TestFileChangedAfterListing(t *testing.T) {
 		"body becomes link": {body: {Data: base[body].Data, Mode: fs.ModeSymlink}},
 		"record shrinks":    {record: {Data: base[record].Data[:10]}},
 		"record vanishes":   {"gone:" + record: {}},
+		"record denied":     {"denied:" + record: {}},
+		"body denied":       {"denied:" + body: {}},
 		"bundle.json grows": {"bundle.json": {Data: append(append([]byte{}, base["bundle.json"].Data...), ' ')}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -663,8 +670,8 @@ func writeBundle(t *testing.T, files fstest.MapFS) string {
 }
 
 // On disk: a body replaced after listing by another file with the same
-// bytes, size and time, or by a FIFO, is refused, and the FIFO does not
-// block the verifier.
+// bytes, size and time, by a link out of the root, by a link loop or by a
+// FIFO is refused, and the FIFO does not block the verifier.
 func TestOnDiskSwapAfterListing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file identity and FIFOs are checked on Unix only")
@@ -685,6 +692,17 @@ func TestOnDiskSwapAfterListing(t *testing.T) {
 			_ = os.WriteFile(tmp, data, 0o644)
 			_ = os.Chtimes(tmp, info.ModTime(), info.ModTime())
 			_ = os.Rename(tmp, path)
+		},
+		"link out of the root": func(path string) {
+			outside := filepath.Join(t.TempDir(), "outside")
+			data, _ := os.ReadFile(path)
+			_ = os.WriteFile(outside, data, 0o644)
+			_ = os.Remove(path)
+			_ = os.Symlink(outside, path)
+		},
+		"link loop": func(path string) {
+			_ = os.Remove(path)
+			_ = os.Symlink(filepath.Base(path), path)
 		},
 		"fifo": func(path string) {
 			_ = os.Remove(path)
@@ -855,3 +873,29 @@ func TestFileGrowsWhileRead(t *testing.T) {
 }
 
 func (h hookFS) Lstat(name string) (fs.FileInfo, error) { return h.inner.(lstatFS).Lstat(name) }
+
+// An attempt limit whose duration is outside the durable-runner/v0 range is
+// record_invalid, not a limit that fails to demonstrate the control.
+func TestLimitDurationOutOfRange(t *testing.T) {
+	b := loadCase(t, "complete-clean")
+	a := b.attempt("render_record")
+	for _, l := range payload(a)["worker_claims"].(map[string]any)["limits"].([]any) {
+		if l := l.(map[string]any); l["control"] == "engine_input_timeout" {
+			l["duration"] = "P9999999999999W"
+		}
+	}
+	expect(t, problems(t, b.files(), cleanPlan(t)), "record_invalid  "+a["record_id"].(string))
+}
+
+// Check 13: a corpus manifest artifact without encryption is
+// encryption_missing even when the attempt's corpus is encrypted.
+func TestPlainCorpusManifestArtifact(t *testing.T) {
+	b := loadCase(t, "complete-clean")
+	a := b.attempt("render_record")
+	for _, art := range payload(a)["artifacts"].([]any) {
+		if art := art.(map[string]any); art["role"] == "corpus_manifest" {
+			delete(art["body"].(map[string]any), "encryption")
+		}
+	}
+	expect(t, problems(t, b.files(), cleanPlan(t)), "encryption_missing render_record "+a["record_id"].(string))
+}

@@ -8,6 +8,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `plan --profile <name> --revision <commit> --out <plan.json>`: derives a
+  plan from a mutate profile of the project file, the selected targets'
+  seed directories and the caller's revision, and prints its digest
+  (`--format json`, `schemas/fuzzmuster/v0/plan-output.schema.json`).
+  Output files are never replaced. `--budget`, `--adapter-version` and
+  `--seed-manifests` are optional.
 - `verify <bundle-dir> --plan <plan.json>`: checks a result bundle against a
   trusted plan and reports validity, completeness and observations
   separately (`--format json`, `schemas/fuzzmuster/v0/verify-report.schema.json`),

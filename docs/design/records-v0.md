@@ -1,7 +1,7 @@
 # Records v0: project file, plan and result
 
-Status: draft. `verify` is implemented; `plan`, `run` and `replay` are not
-yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
+Status: draft. `plan` and `verify` are implemented; `run` and `replay` are
+not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
 fixtures in [`testdata/fixtures/v0/`](../../testdata/fixtures/v0/) and the
 synthetic project in [`examples/toyparse/`](../../examples/toyparse/).
 
@@ -415,3 +415,67 @@ A seed directory is pinned by the document digest of its manifest
 
 Entries are sorted by `path` (a forward-slash path relative to the seed
 directory). Only regular files are included.
+
+## Deriving a plan
+
+`plan --profile <name> --out <plan.json>` derives a plan from the project
+file, one profile, the seed directories of its targets and a revision. The
+same inputs always give the same plan digest. The digest is the contract: a
+run and `verify` are bound to it, and the bytes of the written file
+(indentation, key order) are not.
+
+- **Profile.** v0 plans cover a `mutate` profile with a `platform` and a
+  `toolchain`. A `replay` profile, a profile without a platform or toolchain,
+  and a profile whose targets use more than one adapter are refused. The
+  toolchain must name exactly the adapter's toolchain (`rust` for
+  `cargo-fuzz`, `go` for `go-native`); its value becomes
+  `toolchain.toolchain`.
+- **Toolchain.** The engine follows from the adapter (`cargo-fuzz` →
+  `libfuzzer`, `go-native` → `go-fuzz-native`). `adapter_version` is
+  recorded only when given with `--adapter-version`; fuzzmuster does not
+  detect it.
+- **Jobs.** One job per selected target (the profile's `targets`, or every
+  target), sorted by `job_id`, which is the target name. Every job is
+  `required: true`.
+- **Controls.** The profile's `requires`, sorted by control name; a control
+  named twice is refused.
+- **Budget.** Every job, and `budget.per_job`, get the profile's
+  `per_target`, or the `--budget` override. `budget.total` is that budget
+  times the number of jobs, computed in exact integer microseconds, refused
+  past the durable-runner ceiling (2^53 − 1 microseconds), and written as one
+  component in the smallest unit the per-target budget uses: `PT1H` × 3 is
+  `PT3H`, `PT30M` × 3 is `PT90M`, `PT1H30M` × 3 is `PT270M`. An override does
+  not change `project.file_digest`, which is always the byte digest of the
+  project file as read.
+- **Seeds.** Each job's manifest is built from its target's seed directory,
+  relative to the project file's directory. The seed directory and every
+  directory on the way to it must be a real directory; below it, entries are
+  walked recursively, and a link or special file is refused, not skipped.
+  Every path must be a `relPath` (no segment starting with `.`), so a file
+  such as `.gitkeep` is refused. Every directory and file is opened without
+  following a link and without blocking on a FIFO, and it and every
+  directory above it must still be the entries that were listed, none of
+  them a link; a seed is read up to its listed size only, and one that
+  changes size or modification time while it is read is refused. On
+  Windows, where a listing carries no file identity, a seed is the same file
+  when it has the same type, size and modification time, and a directory
+  is the same when it is still a directory. A seed directory shared by
+  several targets is read once. A target without `seeds` gets the empty
+  manifest; a declared directory that does not exist is refused.
+  `--seed-manifests <dir>` also writes each manifest as `<job_id>.json`; the
+  plan is the same either way.
+- **Revision.** `--revision` is required: a full lowercase commit id (40 or
+  64 hex digits), recorded as `source.revision`. It is asserted by the
+  caller. `plan` does not run git and does not check the checkout against
+  it; from a clean git checkout, pass `--revision "$(git rev-parse HEAD)"`.
+- **Limits.** The seed walk visits at most 100,000 files and directories
+  and reads at most 1 GiB of seed bytes per plan; a seed directory nests at
+  most 32 levels. Directories are listed in bounded batches, and a file is
+  never read past its listed size.
+
+`--out` and any manifest file are never replaced. Every output is first
+written to a temporary file in its directory; only when all are written is
+each linked into place, in one step that fails if the name exists. If a
+link fails because another writer took the name in the meantime, the
+outputs this run already linked are named in the error and left in place:
+removing a file by name cannot be made safe against a concurrent writer.

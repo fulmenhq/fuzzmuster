@@ -240,7 +240,7 @@ func TestLogLevelFromEnvironment(t *testing.T) {
 
 func TestNoArgumentsPrintsHelp(t *testing.T) {
 	code, out, err := runRoot(t, fixtureInfo())
-	if code != foundry.ExitSuccess || !strings.Contains(out, "only the\nversion, envinfo, doctor and verify commands are implemented") {
+	if code != foundry.ExitSuccess || !strings.Contains(out, "only the\nversion, envinfo, doctor, plan and verify commands are implemented") {
 		t.Fatalf("code=%d err=%v out=%q", code, err, out)
 	}
 }
@@ -256,7 +256,7 @@ func TestOnlyImplementedCommandsAreListed(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"doctor", "envinfo", "verify", "version"}
+	want := []string{"doctor", "envinfo", "plan", "verify", "version"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("available commands %v, want %v; do not list a command that is not implemented", names, want)
 	}

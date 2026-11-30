@@ -86,7 +86,7 @@ func Initialize(ctx context.Context, identity *appidentity.Identity, logger *log
 
 fuzzmuster drives native fuzzing engines (cargo-fuzz with libFuzzer,
 go test -fuzz); it does not contain one. This is an early build: only the
-version, envinfo, doctor and verify commands are implemented.`,
+version, envinfo, doctor, plan and verify commands are implemented.`,
 		Args:          noArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -126,6 +126,7 @@ version, envinfo, doctor and verify commands are implemented.`,
 	rootCmd.AddCommand(newEnvinfoCmd(identity))
 	rootCmd.AddCommand(newDoctorCmd(identity))
 	rootCmd.AddCommand(newVerifyCmd())
+	rootCmd.AddCommand(newPlanCmd())
 }
 
 func applyLogLevel(logger *logging.Logger, level string) error {

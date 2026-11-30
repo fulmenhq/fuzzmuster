@@ -127,7 +127,7 @@ func (d *DirSeeds) openDir(path, name string, listed fs.FileInfo, ancestors []li
 		return nil, pathErr(err)
 	}
 	info, err := f.Stat()
-	if err != nil || !info.IsDir() || !sameFile(listed, info) || !d.stillListed(path, listed, true, ancestors) {
+	if err != nil || !info.IsDir() || !sameDir(listed, info) || !d.stillListed(path, listed, true, ancestors) {
 		_ = f.Close()
 		return nil, fmt.Errorf("%s changed while it was read", name)
 	}
@@ -142,12 +142,16 @@ func (d *DirSeeds) openDir(path, name string, listed fs.FileInfo, ancestors []li
 func (d *DirSeeds) stillListed(path string, listed fs.FileInfo, dir bool, ancestors []listedDir) bool {
 	for _, a := range ancestors {
 		li, err := d.Root.Lstat(a.path)
-		if err != nil || li.Mode()&fs.ModeSymlink != 0 || !li.IsDir() || !sameFile(a.info, li) {
+		if err != nil || li.Mode()&fs.ModeSymlink != 0 || !li.IsDir() || !sameDir(a.info, li) {
 			return false
 		}
 	}
 	li, err := d.Root.Lstat(path)
-	if err != nil || li.Mode()&fs.ModeSymlink != 0 || li.IsDir() != dir || !sameFile(listed, li) {
+	same := sameFile
+	if dir {
+		same = sameDir
+	}
+	if err != nil || li.Mode()&fs.ModeSymlink != 0 || li.IsDir() != dir || !same(listed, li) {
 		return false
 	}
 	return dir || li.Mode().IsRegular()

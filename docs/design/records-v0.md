@@ -457,8 +457,9 @@ run and `verify` are bound to it, and the bytes of the written file
   directory above it must still be the entries that were listed, none of
   them a link; a seed is read up to its listed size only, and one that
   changes size or modification time while it is read is refused. On
-  Windows, where a listing carries no file identity, the same entry means
-  the same type, size and modification time. A seed directory shared by
+  Windows, where a listing carries no file identity, a seed is the same file
+  when it has the same type, size and modification time, and a directory
+  is the same when it is still a directory. A seed directory shared by
   several targets is read once. A target without `seeds` gets the empty
   manifest; a declared directory that does not exist is refused.
   `--seed-manifests <dir>` also writes each manifest as `<job_id>.json`; the

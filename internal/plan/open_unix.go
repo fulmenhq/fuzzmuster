@@ -22,3 +22,6 @@ func sameFile(a, b fs.FileInfo) bool {
 	sb, ok2 := b.Sys().(*syscall.Stat_t)
 	return ok1 && ok2 && sa.Dev == sb.Dev && sa.Ino == sb.Ino
 }
+
+// sameDir compares device and inode, as for files.
+func sameDir(a, b fs.FileInfo) bool { return sameFile(a, b) }

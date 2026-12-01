@@ -1,7 +1,7 @@
 # Records v0: project file, plan and result
 
-Status: draft. `plan` and `verify` are implemented; `run` and `replay` are
-not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
+Status: draft. `init`, `doctor`, `plan` and `verify` are implemented; `run`
+and `replay` are not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
 fixtures in [`testdata/fixtures/v0/`](../../testdata/fixtures/v0/) and the
 synthetic project in [`examples/toyparse/`](../../examples/toyparse/).
 
@@ -484,3 +484,62 @@ directory, however it is reached, whose names differ at most in case, are
 refused before anything is written. An output has the mode any new file of
 the user's gets: 0666 less the umask. The plan is the file `verify` trusts,
 so keep it where only its owner can change it.
+
+## Starter project file
+
+`init [dir]` writes `<dir>/fuzzmuster.yaml` listing the fuzz targets it finds
+below `dir`. Discovery suggests; the reviewed file decides.
+
+- **Discovery.** Files are read; nothing is run, fetched or compiled, and no
+  link is followed, whether directory, marker file or source. Hidden
+  directories, `vendor`, `testdata`, `target` and `node_modules` are skipped.
+  A `cargo-fuzz` target is each `fuzz_targets/<name>.rs` beside a
+  `Cargo.toml`: a candidate by layout, since the manifest is not read. A
+  `go-native` target is each package-level `func FuzzXxx(f *testing.F)` in a
+  `_test.go` file that imports `testing` (under any name but `_` or `.`);
+  methods and functions with results or type parameters are not targets, and
+  build tags are not evaluated. Its name is `Xxx` in snake case
+  (`FuzzParseRecord` → `parse_record`). A Go test file is opened without
+  blocking on a FIFO and must be the file its directory listing named; one
+  swapped since is refused.
+- **Refusals.** A discovered name or path the project file cannot hold, or
+  two targets of one name, is refused with the candidates named, never
+  renamed. A Go fuzz test in `dir` itself is refused: a v0 project file
+  cannot name its own directory as a target path.
+- **Content.** The file names each target and one `replay` profile,
+  `public`, and nothing else: no seeds, platform, toolchain, budget or
+  mutate profile, which are the operator's decisions. It loads as the
+  project file it is, and is written with every value quoted.
+- **Limits.** The walk visits at most 100,000 files and directories, 32
+  levels deep. A Go test file over 4 MiB, or more than 256 MiB of them in
+  all, is refused.
+- **Output.** An existing file is never replaced (54). stdout carries the
+  path written, or with `--format json` a document
+  ([`init-output.schema.json`](../../schemas/fuzzmuster/v0/init-output.schema.json)).
+
+## Doctor report
+
+`doctor` runs a fixed list of checks, in this order, each `ok`, `warn`,
+`fail` or `not_checked`
+([`doctor-report.schema.json`](../../schemas/fuzzmuster/v0/doctor-report.schema.json)):
+`identity`, `config`, `project`, `seeds`, `profiles`, `tool.cargo`, `tool.go`
+and `host_controls`. A failing check carries its exit code; the report's exit
+code is the first failing check's, and a `warn` never changes it. A check
+that depends on one that could not run is `not_checked`, with the reason.
+
+- **Project.** `--project` defaults to `fuzzmuster.yaml`. Only when that
+  default does not exist is the check `not_checked`; one that exists and
+  cannot be read or loaded fails, as an explicit one would.
+- **Seeds.** Every declared target's seed directory is checked with the
+  rules and limits of a plan. A plan checks only its profile's targets, so
+  the per-plan limits are applied to each mutate profile's seed directories
+  together, never to every target's at once.
+- **Profiles.** Each `mutate` profile is checked against the v0 plan rules.
+- **Toolchains.** `cargo` and `go` are looked for on `PATH` for the adapters
+  the project's targets use; nothing is run, so versions are not known, and
+  `cargo fuzz` itself is not checked. A tool found only relative to the
+  current directory counts as missing. A missing tool is a `warn`, or a
+  `fail` (21) when `--profile` names a profile whose targets need it.
+- **Host controls.** `not_checked` in this build. Passing checks are
+  preflight evidence; they do not show that a run would be contained or its
+  limits enforced.

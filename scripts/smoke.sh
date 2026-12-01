@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Smoke-test a built fuzzmuster binary outside the repository with a clean
-# environment: data on stdout, diagnostics on stderr, the documented exit
-# codes, and version output that matches the build.
+# environment: data and reports on stdout, diagnostics on stderr, the
+# documented exit codes, and version output that matches the build.
 # Usage: smoke.sh BINARY VERSION COMMIT
 set -euo pipefail
 bin="$1" version="$2" commit="$3"
@@ -39,15 +39,32 @@ PY
 clean --help > out 2> err || fail "--help exited $?"
 grep -q "version" out || fail "--help does not list version"
 
-for cmd in doctor envinfo; do
-    for level in info error; do
-        clean "$cmd" --log-level "$level" > out 2> err || fail "$cmd --log-level $level exited $?"
-        [ ! -s out ] || fail "$cmd wrote diagnostics to stdout"
-        [ -s err ] || fail "$cmd --log-level $level printed no report"
-    done
+for level in info error; do
+    clean envinfo --log-level "$level" > out 2> err || fail "envinfo --log-level $level exited $?"
+    [ ! -s out ] || fail "envinfo wrote diagnostics to stdout"
+    [ -s err ] || fail "envinfo --log-level $level printed no report"
+    # doctor's report is its output, on stdout.
+    clean doctor --log-level "$level" > out 2> err || fail "doctor --log-level $level exited $?"
+    grep -q '^exit: 0' out || fail "doctor --log-level $level does not report its result"
+    grep -q '^project: not_checked' out || fail "doctor checked a project file that is not there"
 done
-clean doctor --log-level error > out 2> err
-grep -q 'Installation checks passed' err || fail "doctor --log-level error does not report its result"
+
+# init writes a starter project file that doctor accepts, and never
+# replaces it.
+mkdir -p proj/pkg
+printf 'package pkg\n\nimport "testing"\n\nfunc FuzzParse(f *testing.F) {}\n' > proj/pkg/p_test.go
+clean init --name smoke proj > out 2> err || fail "init exited $?"
+[ "$(tr -d '\r' < out | tr '\\' /)" = "proj/fuzzmuster.yaml" ] || fail "init printed '$(cat out)'"
+clean doctor --format json --project proj/fuzzmuster.yaml > out 2> err || fail "doctor on the starter file exited $?"
+"${PYTHON:-python3}" -I -B - out << 'PY' || fail "doctor JSON did not match"
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+checks = {c["id"]: c["status"] for c in doc["checks"]}
+assert doc["exit_code"] == 0 and checks["project"] == "ok" and checks["host_controls"] == "not_checked", doc
+PY
+status=0
+clean init --name smoke proj > out 2> err || status=$?
+[ "$status" -eq 54 ] || fail "init over an existing file exited $status, want 54"
 
 status=0
 clean nosuchcommand > out 2> err || status=$?
@@ -64,6 +81,6 @@ clean version > out 2> err || fail "version refused to run with a bad configurat
 status=0
 clean doctor > out 2> err || status=$?
 [ "$status" -eq 20 ] || fail "doctor with a bad configuration exited $status, want 20"
-grep -q 'Configuration: FAIL' err || fail "doctor did not report the bad configuration"
+grep -q '^config: fail (exit 20)' out || fail "doctor did not report the bad configuration"
 
 echo "[ok] smoke: $name $version"

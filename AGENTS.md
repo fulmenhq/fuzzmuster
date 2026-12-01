@@ -6,8 +6,10 @@ code. Read local guidance when present; it lives outside the working tree.
 ## Current phase
 
 Experimental, no release. Implemented: `version` (`--extended`,
-`--format json`), `envinfo`, `doctor` (installation checks only), `plan`
-(mutate profiles) and `verify` (result bundle against a trusted plan).
+`--format json`), `envinfo`, `init` (starter project file from discovered
+targets), `doctor` (installation, project file, seeds, profiles and
+toolchains on `PATH`; no host controls), `plan` (mutate profiles) and
+`verify` (result bundle against a trusted plan).
 
 - Do not add placeholder commands, flags or fields that imply support which
   does not exist.

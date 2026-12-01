@@ -12,18 +12,18 @@ import (
 func TestDoctorReportsAtEveryLogLevel(t *testing.T) {
 	for _, level := range []string{"info", "warn", "error"} {
 		r := runWith(t, fixtureInfo(), nil, "--log-level", level, "doctor")
-		if r.code != foundry.ExitSuccess || r.stdout != "" {
-			t.Fatalf("%s: code=%d stdout=%q err=%v", level, r.code, r.stdout, r.err)
+		if r.code != foundry.ExitSuccess || r.stderr != "" {
+			t.Fatalf("%s: code=%d stderr=%q err=%v", level, r.code, r.stderr, r.err)
 		}
-		for _, want := range []string{"[1/2] App identity: ok", "[2/2] Configuration: ok", "Installation checks passed"} {
-			if !strings.Contains(r.stderr, want) {
-				t.Errorf("%s: stderr lacks %q:\n%s", level, want, r.stderr)
+		for _, want := range []string{"=== fuzzmuster doctor ===", "identity: ok", "config: ok", "project: not_checked", "host_controls: not_checked: host controls are not checked in this build", "exit: 0"} {
+			if !strings.Contains(r.stdout, want) {
+				t.Errorf("%s: stdout lacks %q:\n%s", level, want, r.stdout)
 			}
 		}
 	}
 	t.Setenv("FUZZMUSTER_LOG_LEVEL", "error")
-	if r := runWith(t, fixtureInfo(), nil, "doctor"); !strings.Contains(r.stderr, "Installation checks passed") {
-		t.Fatalf("FUZZMUSTER_LOG_LEVEL=error silenced doctor: %q", r.stderr)
+	if r := runWith(t, fixtureInfo(), nil, "doctor"); !strings.Contains(r.stdout, "exit: 0") {
+		t.Fatalf("FUZZMUSTER_LOG_LEVEL=error silenced doctor: %q", r.stdout)
 	}
 }
 
@@ -32,21 +32,22 @@ func TestDoctorReportsAConfigError(t *testing.T) {
 	if r.code != foundry.ExitConfigInvalid {
 		t.Fatalf("code=%d, want %d", r.code, foundry.ExitConfigInvalid)
 	}
-	if !strings.Contains(r.stderr, "[2/2] Configuration: FAIL (cannot parse config file)") || strings.Contains(r.stderr, "checks passed") {
-		t.Fatalf("stderr:\n%s", r.stderr)
+	if !strings.Contains(r.stdout, "config: fail (exit 20): cannot parse config file") || !strings.Contains(r.stdout, "exit: 20") {
+		t.Fatalf("stdout:\n%s", r.stdout)
 	}
 }
 
 func TestDoctorRefusesAnIncompleteIdentity(t *testing.T) {
 	setHome(t)
 	cmd := newDoctorCmd(&appidentity.Identity{BinaryName: "fuzzmuster"})
-	var errb strings.Builder
-	cmd.SetErr(&errb)
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(&strings.Builder{})
 	cmd.SilenceUsage = true
 	cmd.SetArgs(nil)
 	err := cmd.Execute()
-	if err == nil || ExitCode(err) != foundry.ExitFailure || !strings.Contains(errb.String(), "App identity: FAIL") {
-		t.Fatalf("err=%v stderr=%q", err, errb.String())
+	if err == nil || ExitCode(err) != foundry.ExitFailure || !strings.Contains(out.String(), "identity: fail (exit 1)") {
+		t.Fatalf("err=%v stdout=%q", err, out.String())
 	}
 }
 
@@ -93,6 +94,7 @@ func TestReportWriteFailureFailsTheCommand(t *testing.T) {
 		}
 		cmd.SilenceUsage = true
 		cmd.SetErr(failingWriter{})
+		cmd.SetOut(failingWriter{})
 		cmd.SetArgs(nil)
 		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "cannot write report") {
 			t.Errorf("%s: err=%v", name, err)

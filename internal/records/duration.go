@@ -15,7 +15,11 @@ var errDuration = errors.New("not a durable-runner/v0 duration")
 // subset: W, D, H, M and S, up to six fractional digits on seconds) as exact
 // integer microseconds. A value past 2^53 - 1 microseconds is refused.
 func Micros(s string) (int64, error) {
-	if len(s) > 64 || len(s) < 3 || s[0] != 'P' {
+	if len(s) > 64 {
+		// Not echoed: a diagnostic quotes only what it can bound.
+		return 0, fmt.Errorf("%w: longer than 64 bytes", errDuration)
+	}
+	if len(s) < 3 || s[0] != 'P' {
 		return 0, fmt.Errorf("%w: %q", errDuration, s)
 	}
 	p := &durParser{s: s, i: 1}

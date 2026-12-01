@@ -25,6 +25,7 @@ const (
 
 // The limits in force; tests lower them.
 var (
+	fileLimit        = MaxSeedFiles
 	entryLimit       = MaxSeedEntries
 	byteLimit  int64 = MaxSeedBytes
 )
@@ -126,6 +127,7 @@ func (d *DirSeeds) openDir(path, name string, listed fs.FileInfo, ancestors []li
 	if err != nil {
 		return nil, pathErr(err)
 	}
+	afterOpen(name)
 	info, err := f.Stat()
 	if err != nil || !info.IsDir() || !sameDir(listed, info) || !d.stillListed(path, listed, true, ancestors) {
 		_ = f.Close()
@@ -185,7 +187,7 @@ func (d *DirSeeds) visit(seedRoot, rel string, depth int, e fs.DirEntry, chain [
 	}
 	p := join(rel, e.Name())
 	if len(p) > 256 || !relPath.MatchString(p) {
-		return invalid("seed %q: names must use letters, digits, '.', '_' or '-', must not start with '.', and paths are at most 256 bytes", p)
+		return invalid("seed %s: names must use letters, digits, '.', '_' or '-', must not start with '.', and paths are at most 256 bytes", quote(p))
 	}
 	info, err := e.Info()
 	if err != nil {
@@ -201,8 +203,10 @@ func (d *DirSeeds) visit(seedRoot, rel string, depth int, e fs.DirEntry, chain [
 		defer func() { _ = child.Close() }()
 		return d.walk(child, seedRoot, p, depth+1, append(chain[:len(chain):len(chain)], listedDir{full, info}), m)
 	case info.Mode().IsRegular():
-		if len(m.Entries) == MaxSeedFiles {
-			return invalid("more than %d seed files", MaxSeedFiles)
+		// Unreachable while the entry limit is no higher; kept so a
+		// manifest always fits its schema.
+		if len(m.Entries) == fileLimit {
+			return invalid("more than %d seed files below %s", fileLimit, seedRoot)
 		}
 		// Compared before adding, so no listed size can overflow the count.
 		if info.Size() < 0 || info.Size() > byteLimit-d.bytes {
@@ -228,6 +232,7 @@ func (d *DirSeeds) hashSeed(full, name, p string, listed fs.FileInfo, ancestors 
 	if err != nil {
 		return Entry{}, invalid("seed %s: %v", p, pathErr(err))
 	}
+	afterOpen(name)
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != listed.Size() || !info.ModTime().Equal(listed.ModTime()) ||
@@ -255,8 +260,12 @@ func join(a, b string) string {
 	return path.Join(a, b)
 }
 
-// beforeOpen is a test hook run just before a listed entry is opened.
-var beforeOpen = func(string) {}
+// beforeOpen and afterOpen are test hooks run just before a listed entry
+// is opened and just after, before it is described again.
+var (
+	beforeOpen = func(string) {}
+	afterOpen  = func(string) {}
+)
 
 // pathErr drops the path from an operating-system error; messages name the
 // seed themselves.

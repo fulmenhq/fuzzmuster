@@ -2,6 +2,7 @@
 package outfile
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -35,18 +36,11 @@ type Pending struct {
 // Prepare writes data to a temporary file next to path. Nothing is
 // published; on error the temporary file is removed.
 func Prepare(path string, data []byte) (*Pending, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".fuzzmuster-*.tmp")
+	tmp, err := createTemp(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
 	p := &Pending{Path: path, temp: tmp.Name()}
-	// Outputs are meant to be shared or committed: readable by all, as a
-	// file created with the usual umask would be. CreateTemp makes 0600.
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		_ = p.Discard()
-		return nil, err
-	}
 	fail := func(err error) (*Pending, error) {
 		_ = tmp.Close()
 		if rmErr := p.Discard(); rmErr != nil {
@@ -82,7 +76,7 @@ func (p *Pending) Publish() error {
 		}
 		return err
 	}
-	if err := os.Remove(p.temp); err != nil {
+	if err := remove(p.temp); err != nil {
 		return &LeftoverError{p.temp, err}
 	}
 	return nil
@@ -90,11 +84,27 @@ func (p *Pending) Publish() error {
 
 // Discard removes the temporary file of an output not published.
 func (p *Pending) Discard() error {
-	if err := os.Remove(p.temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := remove(p.temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the temporary file %s could not be removed: %v", p.temp, err)
 	}
 	return nil
 }
+
+// createTemp creates a new, empty file in dir under a random name, with
+// mode 0666 less the process umask: the mode any file the user creates
+// would have. (os.CreateTemp always makes 0600.)
+func createTemp(dir string) (*os.File, error) {
+	for range 16 {
+		f, err := os.OpenFile(filepath.Join(dir, ".fuzzmuster-"+rand.Text()+".tmp"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+	return nil, errors.New("no unused temporary file name was found")
+}
+
+// remove is os.Remove; tests replace it to make a removal fail.
+var remove = os.Remove
 
 // Create prepares and publishes one output.
 func Create(path string, data []byte) error {

@@ -468,14 +468,19 @@ run and `verify` are bound to it, and the bytes of the written file
   64 hex digits), recorded as `source.revision`. It is asserted by the
   caller. `plan` does not run git and does not check the checkout against
   it; from a clean git checkout, pass `--revision "$(git rev-parse HEAD)"`.
-- **Limits.** The seed walk visits at most 100,000 files and directories
-  and reads at most 1 GiB of seed bytes per plan; a seed directory nests at
-  most 32 levels. Directories are listed in bounded batches, and a file is
-  never read past its listed size.
+- **Limits.** The seed walk visits at most 100,000 files and directories and
+  reads at most 1 GiB of seed bytes per plan; a seed directory nests at most
+  32 levels and holds at most 100,000 files, the manifest's limit.
+  Directories are listed in bounded batches, and a file is never read past
+  its listed size.
 
 `--out` and any manifest file are never replaced. Every output is first
 written to a temporary file in its directory; only when all are written is
-each linked into place, in one step that fails if the name exists. If a
-link fails because another writer took the name in the meantime, the
-outputs this run already linked are named in the error and left in place:
-removing a file by name cannot be made safe against a concurrent writer.
+each linked into place, in one step that fails if the name exists. If a link
+fails because another writer took the name in the meantime, the outputs this
+run already linked are named in the error and left in place: removing a file
+by name cannot be made safe against a concurrent writer. Two outputs in one
+directory, however it is reached, whose names differ at most in case, are
+refused before anything is written. An output has the mode any new file of
+the user's gets: 0666 less the umask. The plan is the file `verify` trusts,
+so keep it where only its owner can change it.

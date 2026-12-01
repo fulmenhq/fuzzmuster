@@ -7,16 +7,19 @@ project already uses.
 
 ## Status
 
-This repository is at an early step. The binary builds and implements five
+This repository is at an early step. The binary builds and implements six
 commands: `version` (with `--extended` and `--format json`), `envinfo`,
-`doctor`, `plan` and `verify`. `doctor` checks only fuzzmuster's own installation; it
-does not yet check fuzzing toolchains or host controls. `verify` checks a
-result bundle against a trusted plan; nothing writes bundles yet, so it runs
-against the fixtures. `plan` derives a plan from a mutate profile and a
-revision you name, for example `--revision "$(git rev-parse HEAD)"`. The other commands in "What we are building" are not
-implemented yet. The draft formats for the project file,
-plan and result are in [docs/design/records-v0.md](docs/design/records-v0.md),
-with schemas, a synthetic example project and hand-checked fixtures.
+`init`, `doctor`, `plan` and `verify`. `init` writes a starter project file
+listing the fuzz targets it finds. `doctor` checks the installation, the
+project file, its seeds and profiles, and whether the toolchains its targets
+need are on `PATH`; it runs no tool and does not yet check host controls.
+`plan` derives a plan from a mutate profile and a revision you name, for
+example `--revision "$(git rev-parse HEAD)"`. `verify` checks a result bundle
+against a trusted plan; nothing writes bundles yet, so it runs against the
+fixtures. The other commands in "What we are building" are not implemented
+yet. The draft formats for the project file, plan and result are in
+[docs/design/records-v0.md](docs/design/records-v0.md), with schemas, a
+synthetic example project and hand-checked fixtures.
 
 ## Why
 

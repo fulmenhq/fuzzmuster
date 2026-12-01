@@ -17,15 +17,17 @@ const v0 = "https://schemas.fulmenhq.dev/fuzzmuster/v0/"
 
 // Schema ids of the documents fuzzmuster validates.
 const (
-	SchemaProject    = v0 + "project.schema.json"
-	SchemaPlan       = v0 + "plan.schema.json"
-	SchemaManifest   = v0 + "seed-manifest.schema.json"
-	SchemaCampaign   = v0 + "campaign.schema.json"
-	SchemaAttempt    = v0 + "attempt.schema.json"
-	SchemaReport     = v0 + "verify-report.schema.json"
-	SchemaPlanOutput = v0 + "plan-output.schema.json"
-	SchemaRecord     = "contract:durable-record/v1/record.schema.json"
-	SchemaCollection = "contract:record-collection/v0/record-collection.schema.json"
+	SchemaProject      = v0 + "project.schema.json"
+	SchemaPlan         = v0 + "plan.schema.json"
+	SchemaManifest     = v0 + "seed-manifest.schema.json"
+	SchemaCampaign     = v0 + "campaign.schema.json"
+	SchemaAttempt      = v0 + "attempt.schema.json"
+	SchemaReport       = v0 + "verify-report.schema.json"
+	SchemaPlanOutput   = v0 + "plan-output.schema.json"
+	SchemaDoctorReport = v0 + "doctor-report.schema.json"
+	SchemaInitOutput   = v0 + "init-output.schema.json"
+	SchemaRecord       = "contract:durable-record/v1/record.schema.json"
+	SchemaCollection   = "contract:record-collection/v0/record-collection.schema.json"
 )
 
 // embedded lists the schema files resolved at run time, below schemas/.
@@ -41,6 +43,8 @@ var embedded = []string{
 	"fuzzmuster/v0/attempt.schema.json",
 	"fuzzmuster/v0/verify-report.schema.json",
 	"fuzzmuster/v0/plan-output.schema.json",
+	"fuzzmuster/v0/doctor-report.schema.json",
+	"fuzzmuster/v0/init-output.schema.json",
 }
 
 // Validator checks decoded JSON values against the v0 schemas.
@@ -77,7 +81,7 @@ func compile(fsys fs.FS) (*Validator, error) {
 		}
 	}
 	v := &Validator{schemas: map[string]*jsonschema.Schema{}}
-	for _, id := range []string{SchemaProject, SchemaPlan, SchemaManifest, SchemaCampaign, SchemaAttempt, SchemaReport, SchemaPlanOutput, SchemaRecord, SchemaCollection} {
+	for _, id := range []string{SchemaProject, SchemaPlan, SchemaManifest, SchemaCampaign, SchemaAttempt, SchemaReport, SchemaPlanOutput, SchemaDoctorReport, SchemaInitOutput, SchemaRecord, SchemaCollection} {
 		s, err := c.Compile(id)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", id, err)

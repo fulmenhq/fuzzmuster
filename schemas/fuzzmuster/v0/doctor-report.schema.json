@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.fulmenhq.dev/fuzzmuster/v0/doctor-report.schema.json",
+  "title": "fuzzmuster doctor report",
+  "description": "Output of `fuzzmuster doctor --format json`. Every check runs and appears once, in a fixed order. A failing check carries the exit code it gives; the report's exit code is that of the first failing check, else 0. A warn never changes the exit code. A check that could not run is not_checked. The detail is human text, not a contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "checks",
+    "exit_code"
+  ],
+  "properties": {
+    "v": {
+      "const": 0
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "identity",
+              "config",
+              "project",
+              "seeds",
+              "profiles",
+              "tool.cargo",
+              "tool.go",
+              "host_controls"
+            ]
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "fail",
+              "not_checked"
+            ]
+          },
+          "code": {
+            "$ref": "#/$defs/failCode"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "fail"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "code"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "code"
+            ]
+          }
+        }
+      }
+    },
+    "exit_code": {
+      "anyOf": [
+        {
+          "const": 0
+        },
+        {
+          "$ref": "#/$defs/failCode"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "failCode": {
+      "enum": [
+        1,
+        20,
+        21,
+        51,
+        52,
+        60
+      ]
+    }
+  }
+}

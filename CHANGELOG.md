@@ -8,6 +8,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `init [dir]`: writes a starter `fuzzmuster.yaml` listing the fuzz targets
+  found below `dir` (cargo fuzz candidates by layout, and Go fuzz tests found
+  with `go/parser`) with one `replay` profile. It reads files only, follows no
+  link, never replaces a file, and refuses names or paths a project file
+  cannot hold rather than renaming them (`--format json`,
+  `schemas/fuzzmuster/v0/init-output.schema.json`).
+- `doctor` checks the project file (`--project`), every declared seed
+  directory with the plan's rules, each mutate profile against the v0 plan
+  rules and its seeds against the per-plan limits, and whether `cargo` and
+  `go` are on `PATH` for the adapters in use. Each check is `ok`, `warn`,
+  `fail` or `not_checked`; a missing toolchain fails (21) only for the
+  `--profile` that needs it. Host controls are reported as not checked. The
+  report goes to stdout (`--format json`,
+  `schemas/fuzzmuster/v0/doctor-report.schema.json`).
 - `plan --profile <name> --revision <commit> --out <plan.json>`: derives a
   plan from a mutate profile of the project file, the selected targets'
   seed directories and the caller's revision, and prints its digest
@@ -29,7 +43,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   verification outcomes. Results are durable-record/v1 records in a
   record-collection/v0 set; the crucible schemas used are copied unedited with
   checksums.
-- `doctor` and `envinfo` write their reports to stderr at every log level;
+- `envinfo` writes its report to stderr at every log level;
   a configuration that fails to load stops every command except `version`,
   help, `envinfo` and `doctor`, which reports it (exit 20).
 - Release-artifact signing that fails closed and is bound to the committed
@@ -39,8 +53,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Go module and `fuzzmuster` binary on the Fulmen microtool structure.
 - `version` with `--extended` and `--format json`
-  (`schemas/fuzzmuster/v0/version.schema.json`), `envinfo`, and `doctor`
-  (installation checks only).
+  (`schemas/fuzzmuster/v0/version.schema.json`), `envinfo`, and `doctor`.
 - Exit codes from the Fulmen catalog, with `64` for usage errors.
 - Checks: no cgo and a hand-listed dependency closure (`make deps-check`),
   committed-content check, standalone smoke run, CI on Linux (x86_64,

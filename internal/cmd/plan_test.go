@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -352,8 +353,10 @@ func TestPlanLeftoverTemporary(t *testing.T) {
 	}
 	t.Cleanup(func() { publish = (*outfile.Pending).Publish })
 	r := runWith(t, fixtureInfo(), nil, planArgs(out, "--revision", fixtureRevision, "--seed-manifests", manifests)...)
-	want := `output "` + second + `": "written, but the temporary file tmpname could not be removed: removal refused"; ` +
-		`already written by this run and left in place: "` + filepath.Join(manifests, "parse_record.json") + `"`
+	// Paths are quoted as the command quotes them, which escapes a
+	// Windows backslash.
+	want := `output ` + strconv.Quote(second) + `: "written, but the temporary file tmpname could not be removed: removal refused"; ` +
+		`already written by this run and left in place: ` + strconv.Quote(filepath.Join(manifests, "parse_record.json"))
 	if r.code != foundry.ExitFileWriteError || r.err.Error() != want {
 		t.Fatalf("exit %d, err\n%v\nwant\n%s", r.code, r.err, want)
 	}

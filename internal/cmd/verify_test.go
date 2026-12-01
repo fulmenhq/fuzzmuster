@@ -37,8 +37,16 @@ func TestVerifyJSONAndExitCodes(t *testing.T) {
 		"incomplete-with-finding": foundry.ExitTestFailure,
 		"unsupported-host":        foundry.ExitTestInterrupted,
 		"changed-artifact":        foundry.ExitDataCorrupt,
+		"replay-complete-clean":   foundry.ExitSuccess,
+		"replay-case-failed":      foundry.ExitTestFailure,
+		"replay-short-count":      foundry.ExitTestInterrupted,
+		"replay-empty-findings":   foundry.ExitDataCorrupt,
 	} {
-		r := runWith(t, fixtureInfo(), nil, verifyArgs(name, "toyparse-linux-mutate.plan.json", "--format", "json")...)
+		plan := "toyparse-linux-mutate.plan.json"
+		if strings.HasPrefix(name, "replay-") {
+			plan = "toygo-public.plan.json"
+		}
+		r := runWith(t, fixtureInfo(), nil, verifyArgs(name, plan, "--format", "json")...)
 		if r.code != want {
 			t.Errorf("%s: exit %d, want %d (err %v)", name, r.code, want, r.err)
 		}
@@ -52,6 +60,37 @@ func TestVerifyJSONAndExitCodes(t *testing.T) {
 		if got := doc.(map[string]any)["exit_code"]; got != float64(want) {
 			t.Errorf("%s: exit_code %v in the report, exit %d", name, got, want)
 		}
+	}
+}
+
+// A replay report states the replay facts in text, and a failed replay case
+// is not called a finding on stderr.
+func TestVerifyReplayText(t *testing.T) {
+	r := runWith(t, fixtureInfo(), nil, verifyArgs("replay-harness-aborted", "toygo-public.plan.json")...)
+	if r.code != foundry.ExitTestFailure {
+		t.Fatalf("exit %d: %v", r.code, r.err)
+	}
+	for _, want := range []string{
+		"job render (required): failed, harness_aborted, cases complete false (2 of 3 expected cases ran, 1 failed), 1 attempts",
+		"replay failure entries (worker claims): 1, 1 of kind fail",
+		"  fail in job render, attempt sha256:",
+		"exit: 91",
+	} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, r.stdout)
+		}
+	}
+	if r.err == nil || r.err.Error() != "a replay attempt reported a failed case" {
+		t.Errorf("err: %v", r.err)
+	}
+	r = runWith(t, fixtureInfo(), nil, verifyArgs("replay-deadline", "toygo-public.plan.json")...)
+	if r.code != foundry.ExitTestInterrupted || !strings.Contains(r.stdout, "replay failure entries (worker claims): 1, 0 of kind fail") ||
+		!strings.Contains(r.stdout, "  deadline seed#7 in job parse") {
+		t.Errorf("exit %d:\n%s", r.code, r.stdout)
+	}
+	r = runWith(t, fixtureInfo(), nil, verifyArgs("incomplete-with-finding", "toyparse-linux-mutate.plan.json")...)
+	if r.err == nil || r.err.Error() != "an attempt reported a finding" || strings.Contains(r.stdout, "replay failure entries") {
+		t.Errorf("mutate report: err %v\n%s", r.err, r.stdout)
 	}
 }
 

@@ -1,0 +1,76 @@
+{
+  "v": 1,
+  "stream": "fuzzmuster.attempt",
+  "record_id": "attempt-e282b7ae8cb33af9cd01fa6aee9caa1b14c54266aa6dafa3d0450bd7ce016ef9",
+  "revision": 1,
+  "payload_contract": "contract: fuzzmuster-attempt/v0",
+  "payload": {
+    "v": 0,
+    "plan_digest": "sha256:38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+    "job_id": "parse",
+    "task_id": "sha256:e1963e1865b9256975c355c873d55a073401485bbcdc414dfba27b65817c26d6",
+    "attempt_n": 1,
+    "attempt_id": "sha256:e282b7ae8cb33af9cd01fa6aee9caa1b14c54266aa6dafa3d0450bd7ce016ef9",
+    "result": "succeeded",
+    "outcome_code": "cases_ran",
+    "cases": {
+      "expected": 12,
+      "seed_manifest_digest": "sha256:63338ec4ad8e087454c6234894b69e8c19de23d60691cfc06c537a96759da8f6",
+      "evidence": "per_case",
+      "complete": true,
+      "failures": [
+        {
+          "kind": "fail",
+          "label": "seed#3"
+        },
+        {
+          "kind": "fail",
+          "label": "seed#3"
+        }
+      ],
+      "run": 12,
+      "failed": 2
+    },
+    "worker_claims": {
+      "platform": {
+        "os": "linux",
+        "arch": "amd64"
+      },
+      "subject_binary": "sha256:fa6c4042a3b8169bebcd8fec971f6956cdc1ae0cc678deccfb3f41b50a1cced7",
+      "toolchain": {
+        "adapter": "go-native",
+        "engine": "go-fuzz-native",
+        "toolchain": "go1.26.9"
+      },
+      "limits": [
+        {
+          "control": "outputs_outside_worktree",
+          "enforced_by": "supervisor"
+        },
+        {
+          "control": "worker_deadline_kill",
+          "duration": "PT5M",
+          "enforced_by": "supervisor"
+        }
+      ],
+      "started_at": "2026-11-26T10:00:00.000000Z",
+      "ended_at": "2026-11-26T10:01:00.000000Z"
+    },
+    "observations": {
+      "executions": 12
+    }
+  },
+  "provenance": {
+    "actor_kind": "process",
+    "actor": "fuzzmuster-worker",
+    "tool": "fuzzmuster 0.0.0-fixture"
+  },
+  "produced_at": {
+    "instant": "2026-11-26T10:01:00.000000Z",
+    "source": "producer_clock"
+  },
+  "classification": {
+    "retention": "standard",
+    "sensitivity": "1-confidential"
+  }
+}

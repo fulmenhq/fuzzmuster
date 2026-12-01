@@ -95,6 +95,42 @@ func TestReproducesFixturePlans(t *testing.T) {
 	}
 }
 
+// The toygo example reproduces the replay fixture plan and its manifests,
+// which the fixture builder derives independently.
+func TestReproducesReplayFixturePlan(t *testing.T) {
+	r, err := derive(t, filepath.Join("..", "..", "examples", "toygo"), "public", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := read(t, filepath.Join(fixtures, "toygo-public.plan.json"))
+	if !reflect.DeepEqual(decode(t, r.Plan), decode(t, want)) {
+		t.Errorf("plan differs\n got: %s\nwant: %s", r.Plan, want)
+	}
+	for id, got := range r.Manifests {
+		want := read(t, filepath.Join(fixtures, "seed-manifests-toygo", id+".json"))
+		if !reflect.DeepEqual(decode(t, got), decode(t, want)) {
+			t.Errorf("%s manifest differs\n got: %s\nwant: %s", id, got, want)
+		}
+	}
+}
+
+// The mutate plan digests are pinned: every hand-written expectation names
+// them, so a change that moves one must fail here first.
+func TestMutatePlanDigestsPinned(t *testing.T) {
+	for fixture, want := range map[string]string{
+		"toyparse-linux-mutate.plan.json":     "sha256:68e2335305acfa9cd3e28fa04ea8d79d0f55bab6b61541323d6561cb680d0f17",
+		"toyparse-linux-mutate-30m.plan.json": "sha256:0716fea3cd5bc65081ad1aa29e7a942e37e306cc3b65156caaf16acbbfb2b63f",
+	} {
+		d, err := canonjson.Digest(decode(t, read(t, filepath.Join(fixtures, fixture))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d != want {
+			t.Errorf("%s: digest %s, want %s", fixture, d, want)
+		}
+	}
+}
+
 // The manifests match the fixture manifests, and their digests are the ones
 // the plan pins.
 func TestManifestsMatchFixtures(t *testing.T) {
@@ -228,8 +264,8 @@ func TestProfileRefusals(t *testing.T) {
 		profile string
 		want    string
 	}{
-		"unknown profile": {func(string) {}, "nope", "not defined"},
-		"replay profile":  {func(string) {}, "public", "mutate profiles only"},
+		"unknown profile":                  {func(string) {}, "nope", "not defined"},
+		"replay profile without toolchain": {func(string) {}, "public", "no toolchain"},
 		"no platform": {func(d string) {
 			editProject(t, d, "    platform:\n      os: linux\n      arch: amd64\n", "")
 		}, "linux-mutate", "no platform"},

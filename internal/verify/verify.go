@@ -26,7 +26,7 @@ var codes = []string{
 	"campaign_missing", "campaign_duplicate", "plan_mismatch", "job_not_in_plan",
 	"identity_mismatch", "disposition_missing", "disposition_duplicate",
 	"disposition_attempt_mismatch", "attempt_conflict", "attempt_not_cited",
-	"budget_mismatch", "limit_not_demonstrated", "public_custody_in_mutate",
+	"budget_mismatch", "cases_mismatch", "mode_mismatch", "limit_not_demonstrated", "public_custody_in_mutate",
 	"encryption_missing",
 }
 
@@ -65,6 +65,8 @@ type member struct {
 	jobUnknown   bool // job_not_in_plan (check 6)
 	identityBad  bool // identity_mismatch (check 6)
 	conflict     bool // attempt_conflict (check 9)
+	wrongMode    bool // shaped for the other profile mode (check 11)
+	mutateKeys   bool // has findings, coverage, a corpus or artifacts
 	citations    int  // citations by a disposition of its own job and task
 }
 
@@ -111,11 +113,15 @@ func loadPlan(val *records.Validator, raw []byte) (plan, error) {
 		if _, dup := p.jobs[j.JobID]; dup {
 			return p, &PlanError{fmt.Errorf("job %s is listed twice", j.JobID)}
 		}
+		p.jobs[j.JobID] = j
+		if p.Profile.Mode == "replay" {
+			continue // the schema gives replay jobs expected_cases, not a budget
+		}
 		us, err := records.Micros(j.Budget)
 		if err != nil {
 			return p, &PlanError{fmt.Errorf("job %s budget: %v", j.JobID, err)}
 		}
-		p.jobs[j.JobID], p.budget[j.JobID] = j, us
+		p.budget[j.JobID] = us
 	}
 	for _, c := range p.RequiredControls {
 		if c.Duration != "" {
@@ -165,6 +171,9 @@ func (v *verifier) run() *Report {
 		}
 	}
 	sort.Slice(attempts, func(i, j int) bool { return attemptLess(attempts[i], attempts[j]) })
+	for _, m := range attempts {
+		m.wrongMode = v.attemptWrongMode(m)
+	}
 
 	// The bundle record names the plan of the campaign it collects. A bundle
 	// id that contradicts its own campaign is a bundle fault (check 1).
@@ -253,12 +262,25 @@ func (v *verifier) run() *Report {
 		}
 	}
 
-	// Checks 11 to 13, per attempt against the trusted plan.
-	for _, m := range attempts {
-		if m.planMismatch || m.jobUnknown {
-			continue
+	// Checks 11 to 13, per attempt against the trusted plan. A disposition
+	// shaped for the other mode is reported in check 11 too, before attempts.
+	if camp != nil {
+		for _, j := range v.plan.Jobs {
+			if d, ok := byJob[j.JobID]; ok && v.dispositionWrongMode(d) {
+				v.add(11, "mode_mismatch", rankCampaign, d.JobID, camp.pin.RecordID, "", true)
+			}
 		}
-		v.budget(m)
+	}
+	for _, m := range attempts {
+		switch {
+		case m.planMismatch || m.jobUnknown:
+		case m.wrongMode:
+			v.add(11, "mode_mismatch", rankRecord, m.attempt.JobID, m.pin.RecordID, "", true)
+		case v.plan.Profile.Mode == "replay":
+			v.cases(m)
+		default:
+			v.budget(m)
+		}
 	}
 	for _, m := range attempts {
 		if !m.planMismatch && !m.jobUnknown {
@@ -478,11 +500,35 @@ func (v *verifier) validRecord(m *member, doc canonjson.Document) bool {
 			ids[f.FindingID] = true
 		}
 		// Durations are checked for range here so later checks can compare them.
-		for _, d := range []string{a.Budget.Planned, a.Budget.Used} {
-			if _, err := records.Micros(d); err != nil {
-				return false
+		if a.Budget != nil {
+			for _, d := range []string{a.Budget.Planned, a.Budget.Used} {
+				if _, err := records.Micros(d); err != nil {
+					return false
+				}
 			}
 		}
+		// A published case label is unique within its attempt.
+		if a.Cases != nil {
+			labels := map[string]bool{}
+			for _, f := range a.Cases.Failures {
+				if f.Label == "" {
+					continue
+				}
+				if labels[f.Label] {
+					return false
+				}
+				labels[f.Label] = true
+			}
+		}
+		// A replay attempt leaves these keys out; present, even empty, they
+		// are the mutate shape.
+		pm := payload.(map[string]any)
+		obs, _ := pm["observations"].(map[string]any)
+		_, hasArtifacts := pm["artifacts"]
+		_, hasFindings := obs["findings"]
+		_, hasCoverage := obs["coverage"]
+		_, hasCorpus := obs["corpus"]
+		m.mutateKeys = hasArtifacts || hasFindings || hasCoverage || hasCorpus
 		for _, l := range a.WorkerClaims.Limits {
 			if l.Duration != "" {
 				if _, err := records.Micros(l.Duration); err != nil {
@@ -628,8 +674,16 @@ func (v *verifier) citations(byJob map[string]*records.Disposition, badTask map[
 		}
 		if s, ok := byPin[*d.Attempt]; ok && s.usable && !s.planMismatch && s.attempt != nil && s.attempt.JobID == d.JobID {
 			a := s.attempt
-			if d.State != a.Result || d.Reason != a.OutcomeCode || d.BudgetReached != a.Budget.Reached {
+			if d.State != a.Result || d.Reason != a.OutcomeCode {
 				mismatch = true
+			}
+			// The flags are compared only when both records have the plan's
+			// shape; a record of the other shape is reported in check 11.
+			if !s.wrongMode && !v.dispositionWrongMode(d) {
+				if a.Budget != nil && *d.BudgetReached != a.Budget.Reached ||
+					a.Cases != nil && *d.CasesComplete != a.Cases.Complete {
+					mismatch = true
+				}
 			}
 		}
 		if mismatch {
@@ -674,6 +728,36 @@ func (v *verifier) budget(m *member) {
 	want := v.plan.budget[a.JobID]
 	if planned != want || a.Budget.Reached != (used >= want) {
 		v.add(11, "budget_mismatch", rankRecord, a.JobID, m.pin.RecordID, "", true)
+	}
+}
+
+// attemptWrongMode reports an attempt shaped for the other profile mode:
+// cases under a mutate plan; under a replay plan, a budget, or any of
+// findings, coverage, a corpus or artifacts.
+func (v *verifier) attemptWrongMode(m *member) bool {
+	if v.plan.Profile.Mode != "replay" {
+		return m.attempt.Cases != nil
+	}
+	return m.attempt.Budget != nil || m.mutateKeys
+}
+
+// dispositionWrongMode reports a disposition with the other mode's flag.
+func (v *verifier) dispositionWrongMode(d *records.Disposition) bool {
+	if v.plan.Profile.Mode == "replay" {
+		return d.BudgetReached != nil
+	}
+	return d.CasesComplete != nil
+}
+
+// cases runs check 11 for a replay plan.
+func (v *verifier) cases(m *member) {
+	a := m.attempt
+	j := v.plan.jobs[a.JobID]
+	if !CasesConsistent(CaseFacts{
+		Result: a.Result, Outcome: a.OutcomeCode, Executions: a.Observations.Executions,
+		Cases: *a.Cases, PlanCases: j.ExpectedCases, PlanSeeds: j.Seeds.ManifestDigest,
+	}) {
+		v.add(11, "cases_mismatch", rankRecord, a.JobID, m.pin.RecordID, "", true)
 	}
 }
 
@@ -774,6 +858,8 @@ func (v *verifier) finish(r *Report, byJob map[string]*records.Disposition, memb
 	}
 	states := []JobState{}
 	findings := []Finding{}
+	failures := []Failure{}
+	fails := 0
 	metrics := []JobMetrics{}
 	complete := true
 	jobIDs := make([]string, 0, len(byJob))
@@ -784,7 +870,7 @@ func (v *verifier) finish(r *Report, byJob map[string]*records.Disposition, memb
 	for _, id := range jobIDs {
 		d := byJob[id]
 		required := v.plan.jobs[id].Required
-		st := JobState{JobID: id, Required: required, State: d.State, Reason: d.Reason, BudgetReached: d.BudgetReached}
+		st := JobState{JobID: id, Required: required, State: d.State, Reason: d.Reason, BudgetReached: d.BudgetReached, CasesComplete: d.CasesComplete}
 		if d.State == "not_started" {
 			if required {
 				complete = false
@@ -798,9 +884,14 @@ func (v *verifier) finish(r *Report, byJob map[string]*records.Disposition, memb
 			cited = append(cited, byPin[p])
 		}
 		st.Attempts = len(cited)
-		states = append(states, st)
 		a := supplying.attempt
-		if required && (a.Result != "succeeded" || !a.Budget.Reached) {
+		if c := a.Cases; c != nil {
+			st.Cases = &JobCases{Expected: v.plan.jobs[id].ExpectedCases, Evidence: c.Evidence, Run: c.Run, Failed: c.Failed}
+		}
+		states = append(states, st)
+		// Check 11 has held the flags to the plan; a replay attempt's cases
+		// are complete only if it succeeded.
+		if required && (a.Cases != nil && !a.Cases.Complete || a.Budget != nil && (a.Result != "succeeded" || !a.Budget.Reached)) {
 			complete = false
 		}
 		sort.Slice(cited, func(i, j int) bool { return cited[i].attempt.AttemptN < cited[j].attempt.AttemptN })
@@ -812,6 +903,14 @@ func (v *verifier) finish(r *Report, byJob map[string]*records.Disposition, memb
 			}
 			sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].FindingID < sorted[j].FindingID })
 			findings = append(findings, sorted...)
+			if c.attempt.Cases != nil {
+				for _, f := range c.attempt.Cases.Failures {
+					failures = append(failures, Failure{JobID: id, AttemptID: c.attempt.AttemptID, Kind: f.Kind, Label: f.Label})
+					if f.Kind == "fail" {
+						fails++
+					}
+				}
+			}
 		}
 		jm := JobMetrics{JobID: id, AttemptID: a.AttemptID, SubjectBinary: a.WorkerClaims.SubjectBinary, Executions: a.Observations.Executions}
 		if cov := a.Observations.Coverage; len(cov) > 0 {
@@ -826,8 +925,11 @@ func (v *verifier) finish(r *Report, byJob map[string]*records.Disposition, memb
 	}
 	n := len(findings)
 	r.Observations = Observations{Status: "reported", Basis: "worker_claim", FindingCount: &n, Findings: &findings, Jobs: &metrics}
+	if v.plan.Profile.Mode == "replay" {
+		r.Observations.FailEntryCount, r.Observations.Failures = &fails, &failures
+	}
 	switch {
-	case n > 0:
+	case n > 0 || fails > 0:
 		r.ExitCode = foundry.ExitTestFailure
 	case !complete:
 		r.ExitCode = foundry.ExitTestInterrupted

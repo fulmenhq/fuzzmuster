@@ -1,0 +1,4 @@
+{
+  "plan": "../../plans/toygo-public.plan.json",
+  "description": "Both targets ran every expected case against the pinned seeds, with no failure."
+}

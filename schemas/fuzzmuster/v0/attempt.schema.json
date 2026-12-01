@@ -14,10 +14,8 @@
     "attempt_id",
     "result",
     "outcome_code",
-    "budget",
     "worker_claims",
-    "observations",
-    "artifacts"
+    "observations"
   ],
   "properties": {
     "v": {
@@ -113,9 +111,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "executions",
-        "coverage",
-        "findings"
+        "executions"
       ],
       "properties": {
         "executions": {
@@ -252,6 +248,135 @@
           }
         }
       }
+    },
+    "cases": {
+      "description": "Replay only, in place of budget: whether every reviewed case ran against the pinned seeds. Worker claims, held to the trusted plan by verify.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected",
+        "seed_manifest_digest",
+        "evidence",
+        "complete",
+        "failures"
+      ],
+      "properties": {
+        "expected": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "seed_manifest_digest": {
+          "$ref": "common.schema.json#/$defs/digest",
+          "description": "Manifest of the seed files as the harness read them: hashed from the private copy the harness ran from, before and after the run."
+        },
+        "evidence": {
+          "enum": [
+            "per_case",
+            "unavailable"
+          ]
+        },
+        "run": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Cases that reached a verdict."
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Cases that reached a verdict and failed."
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "failures": {
+          "type": "array",
+          "maxItems": 1001,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "fail",
+                  "deadline",
+                  "interrupt"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "pattern": "^seed#(0|[1-9][0-9]{0,6})$",
+                "description": "Published only when the harness's label is an ordinal; any other label is withheld by leaving the field out."
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "evidence": {
+            "const": "per_case"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "run",
+          "failed"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "run"
+              ]
+            },
+            {
+              "required": [
+                "failed"
+              ]
+            }
+          ]
+        }
+      }
     }
-  }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "budget",
+        "artifacts"
+      ],
+      "properties": {
+        "observations": {
+          "required": [
+            "coverage",
+            "findings"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "cases"
+        ]
+      }
+    },
+    {
+      "required": [
+        "cases"
+      ],
+      "not": {
+        "required": [
+          "budget"
+        ]
+      }
+    }
+  ]
 }

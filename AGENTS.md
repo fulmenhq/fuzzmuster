@@ -8,7 +8,7 @@ code. Read local guidance when present; it lives outside the working tree.
 Experimental, no release. Implemented: `version` (`--extended`,
 `--format json`), `envinfo`, `init` (starter project file from discovered
 targets), `doctor` (installation, project file, seeds, profiles and
-toolchains on `PATH`; no host controls), `plan` (mutate profiles) and
+toolchains on `PATH`; no host controls), `plan` (mutate and replay profiles) and
 `verify` (result bundle against a trusted plan).
 
 - Do not add placeholder commands, flags or fields that imply support which

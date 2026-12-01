@@ -30,7 +30,7 @@ func TestParseExample(t *testing.T) {
 		m.Budget.PerTarget != "PT1H" || len(m.Requires) != 3 || *m.Requires[1].Mebibytes != 1024 {
 		t.Fatalf("unexpected profile: %+v", m)
 	}
-	if p.Targets[1].Seeds != "fuzz/seeds/parse_stream" {
+	if s := p.Targets[1].Seeds; s.Dir != "fuzz/seeds/parse_stream" || s.Sources != nil {
 		t.Fatalf("unexpected target: %+v", p.Targets[1])
 	}
 }

@@ -90,6 +90,17 @@ func TestDoctorCheckOrderIsPinned(t *testing.T) {
 	}
 }
 
+// A list-form seed declaration counts each file and directory it names.
+func TestDoctorChecksTheReplayExample(t *testing.T) {
+	pathWith(t, "go")
+	r, rep := doctorJSON(t, "--project", filepath.Join(example, "..", "toygo", "fuzzmuster.yaml"))
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stdout)
+	}
+	wantStatus(t, rep, doctor.Project, doctor.OK, 0, "2 targets, 1 profile")
+	wantStatus(t, rep, doctor.Seeds, doctor.OK, 0, "3 seed sources, 6 files, for every declared target")
+}
+
 func TestDoctorChecksTheSyntheticProject(t *testing.T) {
 	pathWith(t, "cargo")
 	r, rep := doctorJSON(t, "--project", toyparse)
@@ -97,7 +108,7 @@ func TestDoctorChecksTheSyntheticProject(t *testing.T) {
 		t.Fatalf("exit %d: %s", r.code, r.stdout)
 	}
 	wantStatus(t, rep, doctor.Project, doctor.OK, 0, "3 targets, 2 profiles")
-	wantStatus(t, rep, doctor.Seeds, doctor.OK, 0, "3 seed directories, 7 files, for every declared target; within the per-plan limits for mutate profiles linux-mutate")
+	wantStatus(t, rep, doctor.Seeds, doctor.OK, 0, "3 seed sources, 7 files, for every declared target; within the per-plan limits for mutate profiles linux-mutate")
 	wantStatus(t, rep, doctor.Profiles, doctor.OK, 0, "mutate profiles linux-mutate meet the v0 plan rules")
 	wantStatus(t, rep, doctor.ToolCargo, doctor.OK, 0, "cargo fuzz itself are not checked")
 	wantStatus(t, rep, doctor.ToolGo, doctor.NotChecked, 0, "no go-native targets")

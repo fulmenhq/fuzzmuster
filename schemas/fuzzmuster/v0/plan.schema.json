@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.fulmenhq.dev/fuzzmuster/v0/plan.schema.json",
   "title": "fuzzmuster plan",
-  "description": "A resolved plan. Its document digest (SHA-256 of its RFC 8785 bytes) is the plan digest that every result names. The verifier keeps its own trusted copy.",
+  "description": "A resolved plan. Its document digest (SHA-256 of its RFC 8785 bytes) is the plan digest that every result names. The verifier keeps its own trusted copy. A replay plan has no budget and its jobs carry expected_cases; its platform is optional, and absent means any platform.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,10 +11,8 @@
     "project",
     "source",
     "profile",
-    "platform",
     "toolchain",
     "required_controls",
-    "budget",
     "jobs"
   ],
   "properties": {
@@ -129,7 +127,6 @@
           "target",
           "entry",
           "required",
-          "budget",
           "seeds"
         ],
         "properties": {
@@ -168,9 +165,71 @@
                 "maximum": 9007199254740991
               }
             }
+          },
+          "expected_cases": {
+            "description": "Replay only: the cases the target's harness runs over its seeds, as reviewed.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
           }
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "profile": {
+            "properties": {
+              "mode": {
+                "const": "replay"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "budget"
+          ]
+        },
+        "properties": {
+          "jobs": {
+            "items": {
+              "required": [
+                "expected_cases"
+              ],
+              "not": {
+                "required": [
+                  "budget"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "platform",
+          "budget"
+        ],
+        "properties": {
+          "jobs": {
+            "items": {
+              "required": [
+                "budget"
+              ],
+              "not": {
+                "required": [
+                  "expected_cases"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

@@ -1,0 +1,72 @@
+{
+  "v": 0,
+  "plan_digest": "sha256:38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+  "validity": {
+    "status": "valid",
+    "problems": [],
+    "bodies_withheld": 0
+  },
+  "completeness": {
+    "status": "incomplete",
+    "jobs": [
+      {
+        "job_id": "parse",
+        "required": true,
+        "state": "failed",
+        "reason": "deadline",
+        "cases_complete": false,
+        "attempts": 1,
+        "cases": {
+          "expected": 12,
+          "evidence": "per_case",
+          "run": 7,
+          "failed": 0
+        }
+      },
+      {
+        "job_id": "render",
+        "required": true,
+        "state": "succeeded",
+        "reason": "cases_ran",
+        "cases_complete": true,
+        "attempts": 1,
+        "cases": {
+          "expected": 3,
+          "evidence": "per_case",
+          "run": 3,
+          "failed": 0
+        }
+      }
+    ]
+  },
+  "observations": {
+    "status": "reported",
+    "basis": "worker_claim",
+    "finding_count": 0,
+    "findings": [],
+    "jobs": [
+      {
+        "job_id": "parse",
+        "attempt_id": "sha256:e282b7ae8cb33af9cd01fa6aee9caa1b14c54266aa6dafa3d0450bd7ce016ef9",
+        "subject_binary": "sha256:fa6c4042a3b8169bebcd8fec971f6956cdc1ae0cc678deccfb3f41b50a1cced7",
+        "executions": 7
+      },
+      {
+        "job_id": "render",
+        "attempt_id": "sha256:0083de864a43abaf19a8e320fff0991d892f4ff201718c2897dcf824f738c395",
+        "subject_binary": "sha256:cc51f48634d40f745f14cc184289527602dffde55c6b2c2fd7c39210b72a7420",
+        "executions": 3
+      }
+    ],
+    "fail_entry_count": 0,
+    "failures": [
+      {
+        "job_id": "parse",
+        "attempt_id": "sha256:e282b7ae8cb33af9cd01fa6aee9caa1b14c54266aa6dafa3d0450bd7ce016ef9",
+        "kind": "deadline",
+        "label": "seed#7"
+      }
+    ]
+  },
+  "exit_code": 93
+}

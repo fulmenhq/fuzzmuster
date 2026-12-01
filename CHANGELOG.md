@@ -23,8 +23,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   report goes to stdout (`--format json`,
   `schemas/fuzzmuster/v0/doctor-report.schema.json`).
 - `plan --profile <name> --revision <commit> --out <plan.json>`: derives a
-  plan from a mutate profile of the project file, the selected targets'
-  seed directories and the caller's revision, and prints its digest
+  plan from a mutate or replay profile of the project file, the selected
+  targets' seeds and the caller's revision, and prints its digest
   (`--format json`, `schemas/fuzzmuster/v0/plan-output.schema.json`).
   Output files are never replaced. `--budget`, `--adapter-version` and
   `--seed-manifests` are optional.
@@ -34,6 +34,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with exit codes 0, 91, 93 and 63. It reads only local files, admits only
   the expected bundle entries and a bounded JSON subset, and never decrypts
   or prints body bytes. JCS digests come from `github.com/3leaps/canonprims`.
+- Replay plans and results: a target's `seeds` may be a list of files and
+  directories, and `expected_cases` declares how many cases its harness runs.
+  A replay plan has no budget and an optional platform. A replay attempt
+  reports its cases (expected, run, failed, the seed digest it hashed and
+  failure entries of kind and ordinal label only) in place of a budget, and
+  `verify` holds them to the plan: a job is complete only when every
+  expected case ran against the pinned seeds. New problem codes
+  `cases_mismatch` and `mode_mismatch`. A synthetic Go example,
+  `examples/toygo`, carries the replay fixtures.
 - The runtime schemas are embedded from `schemas/`; validation never reads
   the working directory or the network.
 - An attempt record now requires `worker_claims.subject_binary`.

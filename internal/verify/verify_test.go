@@ -275,7 +275,7 @@ func TestDispositionCitesAttemptTwice(t *testing.T) {
 		"disposition_attempt_mismatch render_record", "attempt_not_cited render_record "+r1)
 }
 
-// entarch: an invalid-JSON member and a well-formed altered member are
+// An invalid-JSON member and a well-formed altered member are
 // distinguished.
 func TestMemberOutsideSubsetIsRecordInvalid(t *testing.T) {
 	for name, edit := range map[string]func([]byte) []byte{
@@ -310,7 +310,7 @@ func TestMemberOutsideSubsetIsRecordInvalid(t *testing.T) {
 	})
 }
 
-// entarch: a started attempt without subject_binary is record_invalid.
+// A started attempt without subject_binary is record_invalid.
 func TestAttemptWithoutSubjectBinaryIsRecordInvalid(t *testing.T) {
 	b := loadCase(t, "complete-clean")
 	a := b.attempt("render_record")
@@ -573,7 +573,7 @@ func TestBundleIDNamesCampaignPlan(t *testing.T) {
 	expect(t, problems(t, b.files(), cleanPlan(t)), "bundle_invalid")
 }
 
-// entarch: body_not_encrypted names the first offending reference.
+// body_not_encrypted names the first offending reference.
 func TestBodyNotEncryptedNamesFirstOffendingReference(t *testing.T) {
 	b := loadCase(t, "complete-clean")
 	arts := payload(b.attempt("parse_record"))["artifacts"].([]any)
@@ -743,7 +743,7 @@ func TestUnreadableCampaignNotAlsoMissing(t *testing.T) {
 	expect(t, problems(t, fsys, cleanPlan(t)), "member_unresolved  "+c["record_id"].(string))
 }
 
-// secrev: a body renamed inside the root and replaced by a link to the same
+// A body renamed inside the root and replaced by a link to the same
 // inode, or a directory replaced by a link to the renamed directory, is
 // refused although the bytes are unchanged.
 func TestOnDiskSameInodeLinkRefused(t *testing.T) {
@@ -797,7 +797,7 @@ func TestOnDiskSameInodeLinkRefused(t *testing.T) {
 	}
 }
 
-// secrev: pins sharing a digest would re-read one file per pin.
+// Pins sharing a digest would re-read one file per pin.
 func TestRepeatedDigestPinsRefused(t *testing.T) {
 	b := loadCase(t, "complete-clean")
 	fsys := b.files()
@@ -811,7 +811,7 @@ func TestRepeatedDigestPinsRefused(t *testing.T) {
 	expect(t, problems(t, fsys, cleanPlan(t)), "bundle_invalid")
 }
 
-// devrev: an attempt reported in check 6 is not judged again in check 8.
+// An attempt reported in check 6 is not judged again in check 8.
 func TestCheckSixFaultNotRepeatedInCitations(t *testing.T) {
 	t.Run("task id", func(t *testing.T) {
 		b := loadCase(t, "complete-clean")
@@ -898,4 +898,29 @@ func TestPlainCorpusManifestArtifact(t *testing.T) {
 		}
 	}
 	expect(t, problems(t, b.files(), cleanPlan(t)), "encryption_missing render_record "+a["record_id"].(string))
+}
+
+func replayPlan(t *testing.T) []byte {
+	return readFile(t, filepath.Join(fixtures, "plans", "toygo-public.plan.json"))
+}
+
+// A replay attempt leaves out findings, coverage, corpus and artifacts. Each
+// of them present on its own, even empty, is the mutate shape.
+func TestReplayAttemptMutateKeys(t *testing.T) {
+	b := loadCase(t, "replay-complete-clean")
+	expect(t, problems(t, b.files(), replayPlan(t)))
+	corpus := payload(loadCase(t, "complete-clean").attempt("parse_record"))["observations"].(map[string]any)["corpus"]
+	for key, add := range map[string]func(p map[string]any){
+		"artifacts": func(p map[string]any) { p["artifacts"] = []any{} },
+		"findings":  func(p map[string]any) { p["observations"].(map[string]any)["findings"] = []any{} },
+		"coverage":  func(p map[string]any) { p["observations"].(map[string]any)["coverage"] = []any{} },
+		"corpus":    func(p map[string]any) { p["observations"].(map[string]any)["corpus"] = corpus },
+	} {
+		t.Run(key, func(t *testing.T) {
+			b := loadCase(t, "replay-complete-clean")
+			a := b.attempt("render")
+			add(payload(a))
+			expect(t, problems(t, b.files(), replayPlan(t)), "mode_mismatch render "+a["record_id"].(string))
+		})
+	}
 }

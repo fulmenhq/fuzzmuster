@@ -12,3 +12,4 @@ dist/
 testdata/fixtures/
 schemas/third_party/
 examples/*/fuzz/seeds/
+examples/toygo/testdata/

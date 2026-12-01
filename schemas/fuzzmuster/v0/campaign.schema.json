@@ -70,8 +70,7 @@
           "job_id",
           "task_id",
           "state",
-          "reason",
-          "budget_reached"
+          "reason"
         ],
         "properties": {
           "job_id": {
@@ -107,6 +106,10 @@
             "items": {
               "$ref": "common.schema.json#/$defs/pin"
             }
+          },
+          "cases_complete": {
+            "type": "boolean",
+            "description": "Replay only, in place of budget_reached."
           }
         },
         "if": {
@@ -134,6 +137,9 @@
           "properties": {
             "budget_reached": {
               "const": false
+            },
+            "cases_complete": {
+              "const": false
             }
           }
         },
@@ -141,7 +147,19 @@
           "required": [
             "attempt"
           ]
-        }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "budget_reached"
+            ]
+          },
+          {
+            "required": [
+              "cases_complete"
+            ]
+          }
+        ]
       }
     }
   }

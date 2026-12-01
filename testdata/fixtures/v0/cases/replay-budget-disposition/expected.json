@@ -1,0 +1,21 @@
+{
+  "v": 0,
+  "plan_digest": "sha256:38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+  "validity": {
+    "status": "invalid",
+    "problems": [
+      {
+        "code": "mode_mismatch",
+        "job_id": "render",
+        "record_id": "campaign-38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021"
+      }
+    ]
+  },
+  "completeness": {
+    "status": "not_assessed"
+  },
+  "observations": {
+    "status": "not_assessed"
+  },
+  "exit_code": 63
+}

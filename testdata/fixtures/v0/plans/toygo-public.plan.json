@@ -1,0 +1,54 @@
+{
+  "v": 0,
+  "kind": "fuzzmuster.plan",
+  "project": {
+    "name": "toygo",
+    "file_digest": "sha256:b440005fdf0fe911734aa3ee4c0ab303c3e3f33e5a1878d1df06ec60a0a3deb2"
+  },
+  "source": {
+    "vcs": "git",
+    "revision": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "profile": {
+    "name": "public",
+    "mode": "replay"
+  },
+  "toolchain": {
+    "adapter": "go-native",
+    "engine": "go-fuzz-native",
+    "toolchain": "go1.26.9"
+  },
+  "required_controls": [
+    {
+      "control": "outputs_outside_worktree"
+    },
+    {
+      "control": "worker_deadline_kill",
+      "duration": "PT5M"
+    }
+  ],
+  "jobs": [
+    {
+      "job_id": "parse",
+      "target": "parse",
+      "entry": "FuzzParse",
+      "required": true,
+      "expected_cases": 12,
+      "seeds": {
+        "manifest_digest": "sha256:63338ec4ad8e087454c6234894b69e8c19de23d60691cfc06c537a96759da8f6",
+        "count": 3
+      }
+    },
+    {
+      "job_id": "render",
+      "target": "render",
+      "entry": "FuzzRender",
+      "required": true,
+      "expected_cases": 3,
+      "seeds": {
+        "manifest_digest": "sha256:61ccf54ed4a9f5d868369a9e94c84b442cf07bf58d64ec533f42f2cc15091b16",
+        "count": 3
+      }
+    }
+  ]
+}

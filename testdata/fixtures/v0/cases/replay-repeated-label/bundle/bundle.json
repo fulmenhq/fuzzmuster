@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "stream": "fuzzmuster.bundle",
+  "record_id": "bundle-38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+  "revision": 1,
+  "payload_contract": "contract: record-collection/v0",
+  "payload": {
+    "kind": "set",
+    "members": [
+      {
+        "pin": {
+          "stream": "fuzzmuster.attempt",
+          "record_id": "attempt-0083de864a43abaf19a8e320fff0991d892f4ff201718c2897dcf824f738c395",
+          "revision": 1,
+          "digest": "sha256:2f176f5b272405f06abc701fab61c95862eff3771f31ea744b9d6a22c8bdf4fa"
+        }
+      },
+      {
+        "pin": {
+          "stream": "fuzzmuster.campaign",
+          "record_id": "campaign-38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+          "revision": 1,
+          "digest": "sha256:a4657333643ab2b111c5dfd504beda1f5c6977be112791d97953260c0361c597"
+        }
+      },
+      {
+        "pin": {
+          "stream": "fuzzmuster.attempt",
+          "record_id": "attempt-e282b7ae8cb33af9cd01fa6aee9caa1b14c54266aa6dafa3d0450bd7ce016ef9",
+          "revision": 1,
+          "digest": "sha256:edbe947f1883c16b5d7f02cbb9ead5f84d81387c127d362ac6a2a4d8d0ab79ce"
+        }
+      }
+    ],
+    "member_count": 3,
+    "closure_claim": "none"
+  },
+  "provenance": {
+    "actor_kind": "process",
+    "actor": "fuzzmuster-collector",
+    "tool": "fuzzmuster 0.0.0-fixture"
+  },
+  "produced_at": {
+    "instant": "2026-11-26T10:11:00.000000Z",
+    "source": "producer_clock"
+  },
+  "classification": {
+    "retention": "standard",
+    "sensitivity": "1-confidential"
+  }
+}

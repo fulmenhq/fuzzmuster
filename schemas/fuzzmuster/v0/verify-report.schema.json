@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.fulmenhq.dev/fuzzmuster/v0/verify-report.schema.json",
   "title": "fuzzmuster verify report",
-  "description": "Output of `fuzzmuster verify --format json`. Validity, completeness and observations are reported separately. When the bundle is invalid, completeness and observations are not assessed and the exit code is 63. Otherwise the exit code is 91 when there is a finding, else 93 when incomplete, else 0. Observations are worker claims.",
+  "description": "Output of `fuzzmuster verify --format json`. Validity, completeness and observations are reported separately. When the bundle is invalid, completeness and observations are not assessed and the exit code is 63. Otherwise the exit code is 91 when there is a finding or a replay failure of kind fail, else 93 when incomplete, else 0. Observations are worker claims.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -63,6 +63,8 @@
                   "attempt_conflict",
                   "attempt_not_cited",
                   "budget_mismatch",
+                  "cases_mismatch",
+                  "mode_mismatch",
                   "limit_not_demonstrated",
                   "public_custody_in_mutate",
                   "encryption_missing"
@@ -149,7 +151,6 @@
                   "required",
                   "state",
                   "reason",
-                  "budget_reached",
                   "attempts"
                 ],
                 "properties": {
@@ -180,8 +181,84 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "cases_complete": {
+                    "type": "boolean"
+                  },
+                  "cases": {
+                    "description": "Replay only, for a job with an attempt: expected from the trusted plan; evidence, run and failed as the supplying attempt reported them.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "expected",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "expected": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000
+                      },
+                      "evidence": {
+                        "enum": [
+                          "per_case",
+                          "unavailable"
+                        ]
+                      },
+                      "run": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "failed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "if": {
+                      "properties": {
+                        "evidence": {
+                          "const": "per_case"
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "run",
+                        "failed"
+                      ]
+                    },
+                    "else": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "run"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "failed"
+                            ]
+                          }
+                        ]
+                      }
+                    }
                   }
-                }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "budget_reached"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "cases_complete"
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -312,7 +389,54 @@
                   }
                 }
               }
+            },
+            "fail_entry_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Replay only: the listed failure entries of kind fail. Not the number of failed cases, which an attempt reports as cases.failed."
+            },
+            "failures": {
+              "description": "Replay only: failure entries from every cited attempt, by job, then attempt number, then position in the attempt. Kind and published label only.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "job_id",
+                  "attempt_id",
+                  "kind"
+                ],
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+                  },
+                  "attempt_id": {
+                    "$ref": "common.schema.json#/$defs/digest"
+                  },
+                  "kind": {
+                    "enum": [
+                      "fail",
+                      "deadline",
+                      "interrupt"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "pattern": "^seed#(0|[1-9][0-9]{0,6})$"
+                  }
+                }
+              }
             }
+          },
+          "dependentRequired": {
+            "failures": [
+              "fail_entry_count"
+            ],
+            "fail_entry_count": [
+              "failures"
+            ]
           }
         }
       ]
@@ -455,7 +579,31 @@
               }
             }
           }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "observations": {
+            "properties": {
+              "finding_count": {
+                "const": 0
+              },
+              "fail_entry_count": {
+                "const": 0
+              }
+            },
+            "required": [
+              "finding_count"
+            ]
+          }
         },
+        "required": [
+          "observations"
+        ]
+      },
+      "then": {
         "if": {
           "properties": {
             "completeness": {
@@ -484,6 +632,91 @@
           "properties": {
             "exit_code": {
               "const": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "observations": {
+            "properties": {
+              "fail_entry_count": {
+                "minimum": 1
+              }
+            },
+            "required": [
+              "fail_entry_count"
+            ]
+          }
+        },
+        "required": [
+          "observations"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 91
+          },
+          "observations": {
+            "properties": {
+              "failures": {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "fail"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "observations": {
+            "properties": {
+              "fail_entry_count": {
+                "const": 0
+              }
+            },
+            "required": [
+              "fail_entry_count"
+            ]
+          }
+        },
+        "required": [
+          "observations"
+        ]
+      },
+      "then": {
+        "properties": {
+          "observations": {
+            "properties": {
+              "failures": {
+                "not": {
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "fail"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                }
+              }
             }
           }
         }

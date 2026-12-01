@@ -61,18 +61,17 @@ type Selection struct {
 }
 
 // Select checks the named profile. v0 plans cover a mutate profile with a
-// platform and a toolchain, whose targets share one adapter, and whose
-// toolchain names that adapter's toolchain.
+// platform and a toolchain, and a replay profile with a toolchain whose
+// targets declare expected_cases. A profile's targets share one adapter, and
+// its toolchain names that adapter's toolchain.
 func Select(p *project.Project, name string) (*Selection, error) {
 	prof, ok := p.Profiles[name]
 	if !ok {
 		return nil, invalid("profile %s is not defined in the project file", quote(name))
 	}
 	switch {
-	case prof.Mode != "mutate":
-		return nil, invalid("profile %s is a %s profile; v0 plans cover mutate profiles only", name, prof.Mode)
-	case prof.Platform == nil:
-		return nil, invalid("profile %s has no platform; a plan needs one", name)
+	case prof.Mode == "mutate" && prof.Platform == nil:
+		return nil, invalid("profile %s has no platform; a mutate plan needs one", name)
 	case prof.Toolchain == nil:
 		return nil, invalid("profile %s has no toolchain; a plan needs one", name)
 	}
@@ -89,6 +88,13 @@ func Select(p *project.Project, name string) (*Selection, error) {
 		}
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].Name < targets[j].Name })
+	if prof.Mode == "replay" {
+		for _, t := range targets {
+			if t.ExpectedCases == 0 {
+				return nil, invalid("profile %s is a replay profile, and target %s declares no expected_cases; a replay plan needs the reviewed case count", name, t.Name)
+			}
+		}
+	}
 	adapter := targets[0].Adapter
 	for _, t := range targets[1:] {
 		if t.Adapter != adapter {
@@ -120,6 +126,11 @@ type Result struct {
 	Manifests map[string][]byte // job id -> seed manifest, indented
 }
 
+type budget struct {
+	PerJob string `json:"per_job"`
+	Total  string `json:"total"`
+}
+
 type control struct {
 	Control   string `json:"control"`
 	Duration  string `json:"duration,omitempty"`
@@ -131,7 +142,8 @@ type job struct {
 	Target   string `json:"target"`
 	Entry    string `json:"entry"`
 	Required bool   `json:"required"`
-	Budget   string `json:"budget"`
+	Budget   string `json:"budget,omitempty"`         // mutate
+	Expected int64  `json:"expected_cases,omitempty"` // replay
 	Seeds    struct {
 		ManifestDigest string `json:"manifest_digest"`
 		Count          int64  `json:"count"`
@@ -153,10 +165,10 @@ type document struct {
 		Name string `json:"name"`
 		Mode string `json:"mode"`
 	} `json:"profile"`
-	Platform struct {
+	Platform *struct {
 		OS   string `json:"os"`
 		Arch string `json:"arch"`
-	} `json:"platform"`
+	} `json:"platform,omitempty"`
 	Toolchain struct {
 		Adapter        string `json:"adapter"`
 		AdapterVersion string `json:"adapter_version,omitempty"`
@@ -165,22 +177,26 @@ type document struct {
 		Sanitizer      string `json:"sanitizer,omitempty"`
 	} `json:"toolchain"`
 	RequiredControls []control `json:"required_controls"`
-	Budget           struct {
-		PerJob string `json:"per_job"`
-		Total  string `json:"total"`
-	} `json:"budget"`
-	Jobs []job `json:"jobs"`
+	Budget           *budget   `json:"budget,omitempty"`
+	Jobs             []job     `json:"jobs"`
 }
 
 // Build derives the plan, reading each selected target's seeds from seeds.
 func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
-	perTarget := s.profile.Budget.PerTarget
-	if o.Budget != "" {
-		perTarget = o.Budget
-	}
-	total, err := multiply(perTarget, int64(len(s.targets)))
-	if err != nil {
-		return nil, err
+	replay := s.profile.Mode == "replay"
+	var perTarget, total string
+	switch {
+	case replay && o.Budget != "":
+		return nil, invalid("profile %s is a replay profile; a budget applies to mutate profiles only", s.name)
+	case !replay:
+		perTarget = s.profile.Budget.PerTarget
+		if o.Budget != "" {
+			perTarget = o.Budget
+		}
+		var err error
+		if total, err = multiply(perTarget, int64(len(s.targets))); err != nil {
+			return nil, err
+		}
 	}
 
 	var d document
@@ -188,7 +204,12 @@ func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
 	d.Project.Name, d.Project.FileDigest = s.project.Name, o.FileDigest
 	d.Source.VCS, d.Source.Revision = "git", o.Revision
 	d.Profile.Name, d.Profile.Mode = s.name, s.profile.Mode
-	d.Platform.OS, d.Platform.Arch = s.profile.Platform.OS, s.profile.Platform.Arch
+	if pl := s.profile.Platform; pl != nil {
+		d.Platform = &struct {
+			OS   string `json:"os"`
+			Arch string `json:"arch"`
+		}{pl.OS, pl.Arch}
+	}
 	tc := &d.Toolchain
 	tc.Adapter, tc.AdapterVersion, tc.Engine = s.adapter, o.AdapterVersion, engines[s.adapter]
 	tc.Toolchain = s.profile.Toolchain.Rust + s.profile.Toolchain.Go // exactly one is set
@@ -206,7 +227,9 @@ func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
 		d.RequiredControls = append(d.RequiredControls, control{c.Control, c.Duration, c.Mebibytes})
 	}
 	sort.Slice(d.RequiredControls, func(i, j int) bool { return d.RequiredControls[i].Control < d.RequiredControls[j].Control })
-	d.Budget.PerJob, d.Budget.Total = perTarget, total
+	if !replay {
+		d.Budget = &budget{perTarget, total}
+	}
 
 	// Each seed root is digested and serialized once; jobs sharing a root
 	// share the result, so retained manifest data is bounded by the seed
@@ -219,9 +242,9 @@ func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
 	byRoot := map[string]*pinned{}
 	manifests := map[string][]byte{}
 	for _, t := range s.targets {
-		pin, ok := byRoot[t.Seeds]
+		pin, ok := byRoot[t.Seeds.Key()]
 		if !ok {
-			m, err := seeds.Manifest(t.Seeds)
+			m, err := seeds.Of(t.Seeds)
 			if err != nil {
 				return nil, err
 			}
@@ -232,9 +255,12 @@ func (s *Selection) Build(seeds SeedReader, o Options) (*Result, error) {
 			if pin.raw, err = indent(m); err != nil {
 				return nil, err
 			}
-			byRoot[t.Seeds] = pin
+			byRoot[t.Seeds.Key()] = pin
 		}
 		j := job{JobID: t.Name, Target: t.Name, Entry: t.Entry, Required: true, Budget: perTarget}
+		if replay {
+			j.Expected = t.ExpectedCases
+		}
 		j.Seeds.ManifestDigest, j.Seeds.Count = pin.digest, pin.count
 		d.Jobs = append(d.Jobs, j)
 		manifests[t.Name] = pin.raw

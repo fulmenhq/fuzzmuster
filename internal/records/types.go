@@ -87,9 +87,13 @@ type Plan struct {
 
 // PlanJob is one planned job.
 type PlanJob struct {
-	JobID    string `json:"job_id"`
-	Required bool   `json:"required"`
-	Budget   string `json:"budget"`
+	JobID         string `json:"job_id"`
+	Required      bool   `json:"required"`
+	Budget        string `json:"budget"`         // mutate
+	ExpectedCases int64  `json:"expected_cases"` // replay
+	Seeds         struct {
+		ManifestDigest string `json:"manifest_digest"`
+	} `json:"seeds"`
 }
 
 // Campaign is a fuzzmuster-campaign/v0 payload.
@@ -104,7 +108,8 @@ type Disposition struct {
 	TaskID          string `json:"task_id"`
 	State           string `json:"state"`
 	Reason          string `json:"reason"`
-	BudgetReached   bool   `json:"budget_reached"`
+	BudgetReached   *bool  `json:"budget_reached"` // mutate
+	CasesComplete   *bool  `json:"cases_complete"` // replay
 	Attempt         *Pin   `json:"attempt"`
 	EarlierAttempts []Pin  `json:"earlier_attempts"`
 }
@@ -118,11 +123,12 @@ type Attempt struct {
 	AttemptID   string `json:"attempt_id"`
 	Result      string `json:"result"`
 	OutcomeCode string `json:"outcome_code"`
-	Budget      struct {
+	Budget      *struct {
 		Planned string `json:"planned"`
 		Used    string `json:"used"`
 		Reached bool   `json:"reached"`
-	} `json:"budget"`
+	} `json:"budget"` // mutate
+	Cases        *Cases `json:"cases"` // replay
 	WorkerClaims struct {
 		SubjectBinary string    `json:"subject_binary"`
 		Limits        []Control `json:"limits"`
@@ -141,6 +147,24 @@ type Attempt struct {
 		} `json:"findings"`
 	} `json:"observations"`
 	Artifacts []Artifact `json:"artifacts"`
+}
+
+// Cases is a replay attempt's account of the reviewed cases it ran.
+type Cases struct {
+	Expected           int64           `json:"expected"`
+	SeedManifestDigest string          `json:"seed_manifest_digest"`
+	Evidence           string          `json:"evidence"`
+	Run                *int64          `json:"run"`
+	Failed             *int64          `json:"failed"`
+	Complete           bool            `json:"complete"`
+	Failures           []ReplayFailure `json:"failures"`
+}
+
+// ReplayFailure is one failure entry: its kind, and the case label only when
+// it was published.
+type ReplayFailure struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
 }
 
 // Artifact is a body an attempt produced, with its role and custody.

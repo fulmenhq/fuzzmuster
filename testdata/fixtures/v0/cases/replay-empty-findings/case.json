@@ -1,0 +1,4 @@
+{
+  "plan": "../../plans/toygo-public.plan.json",
+  "description": "The render attempt carries an empty findings list, which a replay attempt leaves out."
+}

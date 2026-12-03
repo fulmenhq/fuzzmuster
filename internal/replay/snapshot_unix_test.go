@@ -220,11 +220,22 @@ func TestSnapshotRootReplaced(t *testing.T) {
 
 	// The harness moves the copy aside, replaces a recorded directory
 	// inside it, and leaves a link to a look-alike tree at the copy's path.
+	// It owns the copy, so it can make it writable to move it (macOS
+	// requires that) and make it read-only again.
 	moved := filepath.Join(base, "moved")
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(dir, moved); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(moved, 0o500); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(filepath.Join(moved, "p"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(moved, "p", "testdata"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(filepath.Join(moved, "p", "testdata"), filepath.Join(moved, "p", "aside")); err != nil {

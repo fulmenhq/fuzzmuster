@@ -5,12 +5,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"testing"
 )
 
 func TestWalk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replay is unsupported on Windows")
+	}
 	root := t.TempDir()
 	outside := t.TempDir()
 	must := func(err error) {
@@ -59,6 +63,9 @@ func TestWalk(t *testing.T) {
 // Shared sources are read once and the sources themselves are not counted,
 // matching the planner's seed entry limit.
 func TestSeedFileKeysCounting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replay is unsupported on Windows")
+	}
 	dir := t.TempDir()
 	for i := range 3 {
 		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), []byte{byte(i)}, 0o600); err != nil {
@@ -73,6 +80,9 @@ func TestSeedFileKeysCounting(t *testing.T) {
 
 // Exactly the limit is admitted; one more entry is not.
 func TestSeedFileKeysLimit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replay is unsupported on Windows")
+	}
 	saved := seedEntryLimit
 	t.Cleanup(func() { seedEntryLimit = saved })
 	seedEntryLimit = 3

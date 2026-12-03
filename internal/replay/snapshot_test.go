@@ -85,6 +85,9 @@ func privateRoot(t *testing.T) *os.Root {
 // (parse) and the one-directory form (render), and the harness's relative
 // reads resolve inside it.
 func TestSnapshotMatchesPlan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replay is unsupported on Windows")
+	}
 	want := toygoPlanDigests(t)
 	for name, tg := range toygoTargets(t) {
 		s, source, err := takeSnapshot(projectRoot(t, toygoDir), privateRoot(t), "snap", tg)
@@ -135,6 +138,9 @@ func TestSnapshotMatchesPlan(t *testing.T) {
 // A seed that changed since planning gives a different digest; a missing
 // one gives the unreadable digest.
 func TestSnapshotChangedSeeds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replay is unsupported on Windows")
+	}
 	proj := t.TempDir()
 	if err := os.CopyFS(proj, os.DirFS(toygoDir)); err != nil {
 		t.Fatal(err)

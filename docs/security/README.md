@@ -3,10 +3,9 @@
 
 # Release verification
 
-fuzzmuster has no release yet, and no release signing pin is committed.
-This page describes the trust model the release tooling enforces once the
-pin exists; until then every signing and tag-verification step stops with
-a message saying the pin is missing.
+This page states the fuzzmuster release trust model and its trust files.
+The signing pin and fingerprint anchors are committed and change only
+through review.
 
 Each release is a GPG-signed annotated Git tag `vX.Y.Z`, plus binary
 archives whose `SHA256SUMS` manifest carries a detached GPG signature
@@ -18,9 +17,8 @@ key. A key distributed beside a signature is not independent authentication.
 
 ## Committed trust material
 
-Created once by a maintainer (see Public Pin Maintenance in
-[RELEASE_CHECKLIST.md](../../RELEASE_CHECKLIST.md)); none of these files
-exists yet:
+Created once by a maintainer and changed only through review (see Public
+Pin Maintenance in [RELEASE_CHECKLIST.md](../../RELEASE_CHECKLIST.md)):
 
 | File                                     | Holds                                                 |
 | ---------------------------------------- | ----------------------------------------------------- |

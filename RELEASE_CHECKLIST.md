@@ -3,10 +3,10 @@
 
 # Release Checklist
 
-No fuzzmuster release has been cut, and the release signing pin does not
-exist yet. Before the first release a maintainer creates it once (see
-[Public Pin Maintenance](#public-pin-maintenance)); until then the tag
-targets stop with a message saying the pin is missing.
+How a maintainer cuts a fuzzmuster release. The release signing pin and
+its fingerprint anchors are committed (see
+[docs/security/README.md](docs/security/README.md)); they change only through
+review, as described under [Public Pin Maintenance](#public-pin-maintenance).
 
 A release is a signed annotated Git tag `vX.Y.Z` on the merged `main`
 commit, plus binary archives for every release platform, a `SHA256SUMS`

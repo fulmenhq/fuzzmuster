@@ -5,6 +5,9 @@
 # Python. Native macOS and Windows cells run `make check-platform` through
 # .github/actions/make-check, which installs the pinned Go and Python only.
 # Every cell builds with cgo off, runs the tests and smoke-runs the binary.
+# The linux/amd64 and macOS cells also replay the toygo example and upload
+# the plan and bundle; replay-verify derives its own plan and verifies each
+# bundle inside a container with no network.
 #
 # Hosted (every push and PR):
 #   ubuntu-latest   linux/amd64    (goneat-tools-runner-glibc:v0.5.16)
@@ -75,6 +78,27 @@ jobs:
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+      - name: Replay the toygo example
+        run: |
+          set -euo pipefail
+          # The CI project file pins the toolchain this workflow installs.
+          grep -qx "      go: go${GO_TOOLCHAIN}" examples/toygo/fuzzmuster.ci.yaml
+          out="$RUNNER_TEMP/replay"
+          mkdir -p "$out"
+          bin/fuzzmuster plan --profile ci --project examples/toygo/fuzzmuster.ci.yaml --out "$out/plan.json" --revision "$GITHUB_SHA"
+          bin/fuzzmuster replay --plan "$out/plan.json" --project examples/toygo/fuzzmuster.ci.yaml --out "$out/bundle"
+          # Only the plan and the bundle are uploaded; never the private
+          # directory or its log. toygo is a synthetic example, so
+          # publishing its bundle as an artifact is deliberate.
+          mkdir replay-artifact
+          cp -R "$out/plan.json" "$out/bundle" replay-artifact/
+      - name: Upload the plan and bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: replay-linux-amd64
+          path: replay-artifact/
+          if-no-files-found: error
+          retention-days: 7
   check-linux-arm64:
     name: check (linux/arm64)
     # Same-repo only: fork PRs cannot use organization larger runners.
@@ -144,6 +168,29 @@ jobs:
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
           go-toolchain: ${{ env.GO_TOOLCHAIN }}
+      - name: Replay the toygo example
+        if: matrix.goos == 'darwin'
+        run: |
+          set -euo pipefail
+          # The CI project file pins the toolchain this workflow installs.
+          grep -qx "      go: go${GO_TOOLCHAIN}" examples/toygo/fuzzmuster.ci.yaml
+          out="$RUNNER_TEMP/replay"
+          mkdir -p "$out"
+          bin/fuzzmuster plan --profile ci --project examples/toygo/fuzzmuster.ci.yaml --out "$out/plan.json" --revision "$GITHUB_SHA"
+          bin/fuzzmuster replay --plan "$out/plan.json" --project examples/toygo/fuzzmuster.ci.yaml --out "$out/bundle"
+          # Only the plan and the bundle are uploaded; never the private
+          # directory or its log. toygo is a synthetic example, so
+          # publishing its bundle as an artifact is deliberate.
+          mkdir replay-artifact
+          cp -R "$out/plan.json" "$out/bundle" replay-artifact/
+      - name: Upload the plan and bundle
+        if: matrix.goos == 'darwin'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: replay-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: replay-artifact/
+          if-no-files-found: error
+          retention-days: 7
   check-native-arm64:
     name: check (${{ matrix.goos }}/${{ matrix.goarch }})
     # Same-repo only: fork PRs cannot use organization larger runners.
@@ -171,6 +218,46 @@ jobs:
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
           go-toolchain: ${{ env.GO_TOOLCHAIN }}
+  replay-verify:
+    name: replay verify (offline)
+    needs: [check-linux, check-native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/fulmenhq/goneat-tools-runner-glibc:v0.5.16@sha256:9bd9e41febba7c68ec0e1879fe92afb270a6779e29ea4fdee10fbd24c09e8a10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the replay bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: replay-*
+          path: replays
+      - name: Build fuzzmuster
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/w" -w /w \
+            -e HOME=/tmp/home -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomodcache \
+            -e GOTOOLCHAIN=local -e CGO_ENABLED=0 -e GOFLAGS= \
+            --entrypoint go "$IMAGE" build -trimpath -o bin/fuzzmuster ./cmd/fuzzmuster
+      - name: Derive the plan and verify every bundle, without a network
+        run: |
+          set -euo pipefail
+          test "$(find replays -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/w:ro" -w /w \
+            -e HOME=/tmp -e GITHUB_SHA --entrypoint /bin/bash "$IMAGE" -c '
+              set -euo pipefail
+              bin/fuzzmuster plan --profile ci --project examples/toygo/fuzzmuster.ci.yaml \
+                --out /tmp/plan.json --revision "$GITHUB_SHA"
+              for b in replays/*/bundle; do
+                echo "verify $b"
+                bin/fuzzmuster verify "$b" --plan /tmp/plan.json
+              done'
   workflow-lint:
     name: workflow-lint
     runs-on: ubuntu-latest

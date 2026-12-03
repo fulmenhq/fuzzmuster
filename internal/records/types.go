@@ -77,17 +77,39 @@ type Control struct {
 type Plan struct {
 	V       int    `json:"v"`
 	Kind    string `json:"kind"`
+	Project struct {
+		Name       string `json:"name"`
+		FileDigest string `json:"file_digest"`
+	} `json:"project"`
 	Profile struct {
 		Name string `json:"name"`
 		Mode string `json:"mode"`
 	} `json:"profile"`
-	RequiredControls []Control `json:"required_controls"`
-	Jobs             []PlanJob `json:"jobs"`
+	Platform *struct {
+		OS          string `json:"os"`
+		Arch        string `json:"arch"`
+		ImageDigest string `json:"image_digest,omitempty"`
+	} `json:"platform"`
+	Toolchain        PlanToolchain `json:"toolchain"`
+	RequiredControls []Control     `json:"required_controls"`
+	Jobs             []PlanJob     `json:"jobs"`
+}
+
+// PlanToolchain is a plan's toolchain: the adapter, its engine and the
+// pinned toolchain.
+type PlanToolchain struct {
+	Adapter        string `json:"adapter"`
+	AdapterVersion string `json:"adapter_version,omitempty"`
+	Engine         string `json:"engine"`
+	Toolchain      string `json:"toolchain,omitempty"`
+	Sanitizer      string `json:"sanitizer,omitempty"`
 }
 
 // PlanJob is one planned job.
 type PlanJob struct {
 	JobID         string `json:"job_id"`
+	Target        string `json:"target"`
+	Entry         string `json:"entry"`
 	Required      bool   `json:"required"`
 	Budget        string `json:"budget"`         // mutate
 	ExpectedCases int64  `json:"expected_cases"` // replay

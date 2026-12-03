@@ -1,6 +1,6 @@
 // Command fuzzmuster plans, runs and verifies fuzz campaigns over native
-// fuzzing engines. This build implements the version, envinfo, doctor and
-// verify commands.
+// fuzzing engines. This build implements the version, envinfo, doctor, init,
+// plan, replay and verify commands.
 package main
 
 import (

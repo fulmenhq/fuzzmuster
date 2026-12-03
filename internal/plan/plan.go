@@ -60,6 +60,16 @@ type Selection struct {
 	adapter string
 }
 
+// requires reports whether the profile requires the named control.
+func requires(prof project.Profile, control string) bool {
+	for _, c := range prof.Requires {
+		if c.Control == control {
+			return true
+		}
+	}
+	return false
+}
+
 // Select checks the named profile. v0 plans cover a mutate profile with a
 // platform and a toolchain, and a replay profile with a toolchain whose
 // targets declare expected_cases. A profile's targets share one adapter, and
@@ -89,6 +99,9 @@ func Select(p *project.Project, name string) (*Selection, error) {
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].Name < targets[j].Name })
 	if prof.Mode == "replay" {
+		if !requires(prof, "worker_deadline_kill") {
+			return nil, invalid("profile %s is a replay profile without a worker_deadline_kill requirement; a replay never runs a target without a deadline", name)
+		}
 		for _, t := range targets {
 			if t.ExpectedCases == 0 {
 				return nil, invalid("profile %s is a replay profile, and target %s declares no expected_cases; a replay plan needs the reviewed case count", name, t.Name)

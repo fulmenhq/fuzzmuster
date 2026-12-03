@@ -7,19 +7,24 @@ project already uses.
 
 ## Status
 
-This repository is at an early step. The binary builds and implements six
+This repository is at an early step. The binary builds and implements seven
 commands: `version` (with `--extended` and `--format json`), `envinfo`,
-`init`, `doctor`, `plan` and `verify`. `init` writes a starter project file
-listing the fuzz targets it finds. `doctor` checks the installation, the
-project file, its seeds and profiles, and whether the toolchains its targets
-need are on `PATH`; it runs no tool and does not yet check host controls.
-`plan` derives a plan from a mutate or replay profile and a revision you
-name, for example `--revision "$(git rev-parse HEAD)"`. `verify` checks a
-result bundle against a trusted plan, including whether a replay ran every
-reviewed case; nothing writes bundles yet, so it runs against the fixtures. The other commands in "What we are building" are not implemented
-yet. The draft formats for the project file, plan and result are in
-[docs/design/records-v0.md](docs/design/records-v0.md), with schemas, a
-synthetic example project and hand-checked fixtures.
+`init`, `doctor`, `plan`, `replay` and `verify`. `init` writes a starter
+project file listing the fuzz targets it finds. `doctor` checks the
+installation, the project file, its seeds and profiles, and whether the
+toolchains its targets need are on `PATH`; it runs no tool and does not yet
+check host controls. `plan` derives a plan from a mutate or replay profile
+and a revision you name, for example `--revision "$(git rev-parse HEAD)"`.
+`replay` runs a replay plan for Go fuzz targets: it builds each target's
+test binary, runs every reviewed seed once under the plan's deadline in a
+private directory, and writes a result bundle (Linux and macOS only).
+`verify` checks a result bundle against a trusted plan, including whether a
+replay ran every reviewed case. The other commands in "What we are building"
+are not implemented yet. The draft formats for the project file, plan and
+result are in [docs/design/records-v0.md](docs/design/records-v0.md), with
+schemas, a synthetic example project and hand-checked fixtures; the replay
+runner is described in
+[docs/design/replay-runner.md](docs/design/replay-runner.md).
 
 ## Why
 

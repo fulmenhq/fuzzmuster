@@ -1,0 +1,31 @@
+# fuzzmuster project file for CI replays of the synthetic toygo example.
+# The name has no special meaning: any project file works with --project.
+# Its targets match fuzzmuster.yaml exactly (a test checks this); only the
+# profile differs, pinned to the Go toolchain the CI workflow installs.
+version: 0
+project: toygo
+targets:
+  # 5 vectors x 2 modes, plus 2 wire files.
+  - name: parse
+    adapter: go-native
+    path: kv
+    entry: FuzzParse
+    seeds: [testdata/cases.jsonl, testdata/wire]
+    expected_cases: 12
+  # One case per file.
+  - name: render
+    adapter: go-native
+    path: kv
+    entry: FuzzRender
+    seeds: testdata/render
+    expected_cases: 3
+profiles:
+  # Replays the reviewed seeds only. Never mutates; safe in public CI.
+  ci:
+    mode: replay
+    toolchain:
+      go: go1.26.11
+    requires:
+      - control: worker_deadline_kill
+        duration: PT5M
+      - control: outputs_outside_worktree

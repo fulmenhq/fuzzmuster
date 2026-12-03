@@ -13,10 +13,10 @@ commands: `version` (with `--extended` and `--format json`), `envinfo`,
 listing the fuzz targets it finds. `doctor` checks the installation, the
 project file, its seeds and profiles, and whether the toolchains its targets
 need are on `PATH`; it runs no tool and does not yet check host controls.
-`plan` derives a plan from a mutate profile and a revision you name, for
-example `--revision "$(git rev-parse HEAD)"`. `verify` checks a result bundle
-against a trusted plan; nothing writes bundles yet, so it runs against the
-fixtures. The other commands in "What we are building" are not implemented
+`plan` derives a plan from a mutate or replay profile and a revision you
+name, for example `--revision "$(git rev-parse HEAD)"`. `verify` checks a
+result bundle against a trusted plan, including whether a replay ran every
+reviewed case; nothing writes bundles yet, so it runs against the fixtures. The other commands in "What we are building" are not implemented
 yet. The draft formats for the project file, plan and result are in
 [docs/design/records-v0.md](docs/design/records-v0.md), with schemas, a
 synthetic example project and hand-checked fixtures.

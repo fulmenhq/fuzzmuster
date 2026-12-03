@@ -1,7 +1,7 @@
 # Records v0: project file, plan and result
 
-Status: draft. `init`, `doctor`, `plan` and `verify` are implemented; `run`
-and `replay` are not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
+Status: draft. `init`, `doctor`, `plan` (mutate and replay profiles) and
+`verify` are implemented; `run` and `replay` are not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
 fixtures in [`testdata/fixtures/v0/`](../../testdata/fixtures/v0/) and the
 synthetic project in [`examples/toyparse/`](../../examples/toyparse/).
 
@@ -22,7 +22,8 @@ fuzzmuster reads one hand-written file and writes two kinds of document:
   matches its digest, every record names the trusted plan, every required job
   has exactly one disposition, and the attempt records do not contradict each
   other or the disposition that cites them.
-- **Completeness.** Every required job reached its planned budget.
+- **Completeness.** Every required job reached its planned budget, or for a
+  replay plan, ran every expected case against the pinned seeds.
 - **Observations.** What the attempts reported: findings, executions and
   coverage, each with the engine, unit and subject build that produced it.
 
@@ -90,7 +91,7 @@ required on:
   (check 13).
 
 A `mutate` profile never has an artifact with public custody (check 13). A
-`replay` profile may. Reviewed seeds are pinned by the seed manifest and are
+`replay` attempt has no artifacts at all (see Replay). Reviewed seeds are pinned by the seed manifest and are
 not covered by these rules.
 
 Streams and record ids:
@@ -280,21 +281,22 @@ with the contract it comes from or why it is local. Record contracts are pinned 
 
 All local: the project file is product configuration, versioned with the tool.
 
-| Field                               | Source                     | Notes                                               |
-| ----------------------------------- | -------------------------- | --------------------------------------------------- |
-| `version`                           | local                      | Project file format, `0`                            |
-| `project`                           | local                      | Project name                                        |
-| `targets[].name`                    | local                      | Target name, unique in the file                     |
-| `targets[].adapter`                 | local                      | `cargo-fuzz` or `go-native`                         |
-| `targets[].path`                    | local                      | Repository-relative directory of the fuzz package   |
-| `targets[].entry`                   | local                      | cargo-fuzz target name or Go `Fuzz` function        |
-| `targets[].seeds`                   | local                      | Repository-relative directory of reviewed seeds     |
-| `profiles.<name>.mode`              | local                      | `replay` (never mutates) or `mutate`                |
-| `profiles.<name>.targets`           | local                      | Optional subset of target names                     |
-| `profiles.<name>.platform`          | local                      | Required `os` and `arch`                            |
-| `profiles.<name>.toolchain`         | local                      | Required toolchain and sanitizer                    |
-| `profiles.<name>.budget.per_target` | durable-runner/v0 duration | Grammar only                                        |
-| `profiles.<name>.requires[]`        | local                      | Required controls; see the control vocabulary below |
+| Field                               | Source                     | Notes                                                                 |
+| ----------------------------------- | -------------------------- | --------------------------------------------------------------------- |
+| `version`                           | local                      | Project file format, `0`                                              |
+| `project`                           | local                      | Project name                                                          |
+| `targets[].name`                    | local                      | Target name, unique in the file                                       |
+| `targets[].adapter`                 | local                      | `cargo-fuzz` or `go-native`                                           |
+| `targets[].path`                    | local                      | Repository-relative directory of the fuzz package                     |
+| `targets[].entry`                   | local                      | cargo-fuzz target name or Go `Fuzz` function                          |
+| `targets[].seeds`                   | local                      | A seed directory, or a list of seed files and directories; see Replay |
+| `targets[].expected_cases`          | local                      | Cases the harness runs, as reviewed; replay plans need it             |
+| `profiles.<name>.mode`              | local                      | `replay` (never mutates) or `mutate`                                  |
+| `profiles.<name>.targets`           | local                      | Optional subset of target names                                       |
+| `profiles.<name>.platform`          | local                      | Required `os` and `arch`                                              |
+| `profiles.<name>.toolchain`         | local                      | Required toolchain and sanitizer                                      |
+| `profiles.<name>.budget.per_target` | durable-runner/v0 duration | Grammar only                                                          |
+| `profiles.<name>.requires[]`        | local                      | Required controls; see the control vocabulary below                   |
 
 Worker addresses, credentials and private storage locations never appear in
 the project file. They belong to operator configuration.
@@ -313,6 +315,7 @@ the project file. They belong to operator configuration.
 | `toolchain.*`                                        | local                      | Adapter, adapter version, engine, toolchain, sanitizer        |
 | `required_controls[]`                                | local                      | Required controls with their values                           |
 | `budget.per_job`, `budget.total`                     | durable-runner/v0 duration | Grammar only                                                  |
+| `jobs[].expected_cases`                              | local                      | Replay only, in place of `jobs[].budget`; see Replay          |
 | `jobs[].job_id`                                      | local                      | Becomes the durable-runner invocation key                     |
 | `jobs[].target`, `jobs[].entry`                      | local                      |                                                               |
 | `jobs[].required`                                    | local                      | A required job without a disposition makes the bundle invalid |
@@ -337,8 +340,9 @@ durable-runner owner as feedback.
 | `jobs[].job_id`                                                                                                                    | local                                                  |                                                                                                                             |
 | `jobs[].task_id`                                                                                                                   | durable-runner/v0 task identity                        | Recomputed by `verify`                                                                                                      |
 | `jobs[].state`                                                                                                                     | durable-runner/v0 attempt `result`, plus `not_started` | `succeeded`, `failed`, `cancelled`, `abandoned`; `not_started` is local because a task that never ran has no attempt result |
-| `jobs[].reason`                                                                                                                    | durable-runner/v0 `outcome_code` grammar               | Local vocabulary, for example `budget_reached`, `finding_stop`, `host_lost`, `unsupported_host`                             |
+| `jobs[].reason`                                                                                                                    | durable-runner/v0 `outcome_code` grammar               | Local vocabulary, for example `budget_reached`, `finding_stop`, `host_lost`, `unsupported_host`; for replay, see Replay     |
 | `jobs[].budget_reached`                                                                                                            | local                                                  | Collector's copy of the attempt flag; `verify` recomputes completeness from the trusted plan                                |
+| `jobs[].cases_complete`                                                                                                            | local                                                  | Replay only, in place of `budget_reached`; see Replay                                                                       |
 | `jobs[].attempt`                                                                                                                   | durable-record/v1 pin                                  | The attempt that supplied the disposition                                                                                   |
 | `jobs[].earlier_attempts[]`                                                                                                        | durable-record/v1 pin                                  | Retained earlier attempts                                                                                                   |
 
@@ -355,6 +359,7 @@ durable-runner owner as feedback.
 | `outcome_code`                         | durable-runner/v0 `outcome_code` grammar | Local vocabulary                                                                                                                                           |
 | `budget.planned`, `budget.used`        | durable-runner/v0 duration               | Grammar only                                                                                                                                               |
 | `budget.reached`                       | local                                    |                                                                                                                                                            |
+| `cases`                                | local                                    | Replay only, in place of `budget`: expected, seed manifest digest, evidence, run, failed, complete, failure entries; see Replay                            |
 | `worker_claims.platform`               | local                                    | Reported by the worker; labelled as a claim                                                                                                                |
 | `worker_claims.subject_binary`         | durable-record/v1 digest                 | Byte digest of the fuzz binary; a claim. Required, so every metric names its build                                                                         |
 | `worker_claims.toolchain`              | local                                    | A claim                                                                                                                                                    |
@@ -377,8 +382,8 @@ durable-runner owner as feedback.
 | `first_seen` | durable-runner/v0 duration             | Elapsed time into the attempt                                                                                                            |
 
 A finding never carries the input, a dump, a stack trace or a log excerpt.
-Public output (a replay failure in public CI) names the target and the
-finding kind only.
+A replay failure is not a finding. Its public output, in public CI, is the
+target, the failure kind and the label when one is published (see Replay).
 
 ### Not used in v0
 
@@ -425,8 +430,9 @@ run and `verify` are bound to it, and the bytes of the written file
 (indentation, key order) are not.
 
 - **Profile.** v0 plans cover a `mutate` profile with a `platform` and a
-  `toolchain`. A `replay` profile, a profile without a platform or toolchain,
-  and a profile whose targets use more than one adapter are refused. The
+  `toolchain`, and a `replay` profile with a `toolchain` (see Replay). A
+  profile missing what its mode needs, and a profile whose targets use more
+  than one adapter, are refused. The
   toolchain must name exactly the adapter's toolchain (`rust` for
   `cargo-fuzz`, `go` for `go-native`); its value becomes
   `toolchain.toolchain`.
@@ -448,7 +454,8 @@ run and `verify` are bound to it, and the bytes of the written file
   not change `project.file_digest`, which is always the byte digest of the
   project file as read.
 - **Seeds.** Each job's manifest is built from its target's seed directory,
-  relative to the project file's directory. The seed directory and every
+  or from its list of seed files and directories (see Replay), relative to
+  the project file's directory. The seed directory and every
   directory on the way to it must be a real directory; below it, entries are
   walked recursively, and a link or special file is refused, not skipped.
   Every path must be a `relPath` (no segment starting with `.`), so a file
@@ -484,6 +491,167 @@ directory, however it is reached, whose names differ at most in case, are
 refused before anything is written. An output has the mode any new file of
 the user's gets: 0666 less the umask. The plan is the file `verify` trusts,
 so keep it where only its owner can change it.
+
+## Replay
+
+A `replay` profile runs the reviewed seeds through each target's native
+harness once, with no mutation. It is the profile meant for public CI. Its
+plan, attempts and dispositions follow the rules above, except where this
+section says otherwise. What counts as done is not a budget: it is whether
+every case the reviewer expected ran against the pinned seeds.
+
+- **Seeds as sources.** A target's `seeds` is either one directory, as
+  above, or a list of files and directories (`relPath`, at most 64). The list
+  form exists because a harness often builds its cases from files that are
+  not a seed directory, such as a JSON Lines file of conformance vectors with
+  each line used several times. Its manifest lists every regular file under
+  each source, with the same walk rules and limits. Entry paths are relative
+  to the project file's directory, sorted. A source inside another, or two
+  sources naming one file or directory, are refused: first as strings in the
+  project file, then by file identity, so a file system that folds case (or
+  a hard link) cannot list a file twice on one host and refuse it on
+  another. The one-directory form keeps paths relative to that
+  directory, so existing manifests and plans do not change. A list holding
+  one directory is a different manifest from the same directory given as a
+  string.
+- **Expected cases.** `targets[].expected_cases` is the number of cases the
+  target's harness runs over those sources, as reviewed (1 to
+  1,000,000). A replay plan refuses a target without it. It is declared,
+  not derived: the plan stays a function of files, and a reviewer sees the
+  number. A harness that builds cases from its sources (one per line per
+  option, say) can run a different number of cases than there are seed
+  files. Only the count says what "every case" means.
+- **Plan.** A replay profile needs a `toolchain`, which names the adapter's
+  toolchain as for mutate. `platform` is optional: a replay plan without one
+  runs on any platform. Each attempt then reports the platform it ran on,
+  so a replay result holds for one bundle on one platform. The plan has no
+  `budget`, and its jobs carry `expected_cases` in place of one; the plan
+  schema makes these mode-specific. Controls are carried as declared;
+  `worker_deadline_kill` is the per-target deadline. A target without seeds
+  is allowed. Its manifest is empty, so only the count and the test binary,
+  built from the pinned revision, pin its cases.
+- **Seed digest.** `cases.seed_manifest_digest` is the manifest of the seed
+  files as the harness read them. The worker copies the sources to a private
+  snapshot, hashes the copy, runs the harness from that same copy, and
+  hashes it again afterwards. Either hash differing from the plan's is
+  `seeds_changed`, and that outcome then takes precedence over every other;
+  the attempt reports the digest that differed, the first if both did.
+  It is a worker claim, not a content attestation. `verify` compares it with
+  the plan and never reads seed files, so a worker that copies the plan's
+  digest verifies. A reviewer who has the sources recomputes the manifest
+  with the same walk and compares it to the plan; that check is outside the
+  bundle.
+- **Attempt.** A replay attempt has `cases` in place of `budget`; the
+  attempt schema admits exactly one of the two. `cases` holds:
+  - `expected`;
+  - `seed_manifest_digest`;
+  - `evidence`, `per_case` or `unavailable`;
+  - with per-case evidence only, `run` (cases that reached a verdict) and
+    `failed`;
+  - `complete`;
+  - `failures`.
+
+  `observations.executions` is `run`, or 0 when evidence is unavailable.
+  `findings`, `coverage`, `corpus` and `artifacts` are absent, not empty: the
+  seeds are pinned by the plan, and logs never enter a bundle.
+
+- **Replay failures.** A failure is not a finding and carries no input. Each
+  entry is `{kind, label}`. Test messages, logs, stacks and dumps never
+  appear.
+  - `fail`: a case reached a verdict and failed, including a case on which
+    the harness itself died (a panic that ends the test binary, an exit, a
+    memory kill). Such a case counts in `run` and in `failed`.
+  - `deadline`: the case in flight when the attempt was killed at its
+    deadline. It reached no verdict and is not counted in `run`.
+  - `interrupt`: the case in flight when the operator stopped the attempt.
+    It is not counted in `run` either.
+  - `label` is present only when it is an ordinal, matching
+    `^seed#(0|[1-9][0-9]{0,6})$`. A qualified name such as
+    `FuzzLoad/seed#12` is not published: the target is already named. Any other label, such as a corpus file
+    name, is withheld by leaving the field out. A published label is unique
+    within its attempt. It means something only together with the pinned
+    binary and sources, and is never used for a mutate finding.
+  - At most 1,000 `fail` entries are listed, plus at most one in-flight
+    entry: 1,001 in all. With per-case evidence, the `fail` entries number
+    exactly `failed`, or 1,000 when `failed` is larger. With
+    unavailable evidence there is at most one `fail` entry, unlabelled,
+    meaning that the harness reported a failure. At most one entry is
+    `deadline` or `interrupt`.
+- **Disposition.** A replay disposition has `cases_complete` in place of
+  `budget_reached`; the campaign schema admits exactly one of the two, and a
+  `not_started` disposition has it false. Check 8 compares it to the
+  supplying attempt's `cases.complete`.
+- **Results.** Each outcome has exactly one result, and the
+  `deadline`/`interrupt` entries are tied to it:
+
+  | Outcome                | Result      | When                                                                                                |
+  | ---------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
+  | `cases_ran`            | `succeeded` | The harness ran to the end and ran `expected` cases. Failed cases are observations, as findings are |
+  | `case_count_differs`   | `succeeded` | The harness ran to the end and ran a different number of cases                                      |
+  | `evidence_unavailable` | `succeeded` | The harness ran to the end and gave no per-case evidence                                            |
+  | `harness_aborted`      | `failed`    | The harness died on a case, which is a `fail` entry                                                 |
+  | `seeds_changed`        | `failed`    | A seed hash differed from the plan's, before or after the run                                       |
+  | `host_lost`            | `abandoned` | The worker lost the host; no verdict on the cases in flight                                         |
+  | `deadline`             | `failed`    | Killed at the deadline. Exactly when there is a `deadline` entry                                    |
+  | `interrupted`          | `cancelled` | Stopped by the operator. Exactly when there is an `interrupt` entry                                 |
+
+  Failure kinds name an event; outcomes name the state the attempt ended in.
+  The replay outcomes are local vocabulary, as the mutate ones are.
+
+Verify, for a replay plan:
+
+- Check 11 holds `cases` to the trusted plan (`cases_mismatch`):
+  - `expected` equals the plan's `expected_cases` for the job;
+  - `failed` ≤ `run`, both present exactly when the evidence is `per_case`;
+  - `observations.executions` equals `run`, or 0 when evidence is
+    unavailable;
+  - the failure entries are within the bounds above, and the outcome and its
+    `deadline`/`interrupt` entry agree as in the table;
+  - `complete` is true exactly when the result is `succeeded`, the evidence
+    is `per_case`, `seed_manifest_digest` equals the plan's manifest digest
+    for the job, and `run` equals `expected`.
+
+  `run` may differ from `expected` either way. That makes the job
+  incomplete, not the record invalid. As with budgets, a worker's flag that
+  agrees with itself is not enough.
+
+- A record shaped for the other mode is `mode_mismatch`, also check 11:
+  - an attempt with `budget`, or a disposition with `budget_reached`, under
+    a replay plan;
+  - `cases` or `cases_complete` under a mutate plan;
+  - a replay attempt with any of the keys `findings`, `coverage`, `corpus` or
+    `artifacts`, even when empty.
+
+  An attempt with neither `budget` nor `cases`, or both, fails its schema
+  (`record_invalid`, check 3). Check 13 is unchanged and applies to mutate
+  plans only.
+
+- **Completeness:** a required job is complete when its supplying attempt's
+  cases are complete by check 11. That includes the attempt having
+  succeeded.
+- **Observations:** each failure is reported with its job, attempt, kind and
+  label, when one is published. The completeness entry of a replay job also
+  carries its case counts: `expected` from the trusted plan, and the
+  evidence, `run` and `failed` its supplying attempt reported. The exit code is 91 when there is a finding
+  or a `fail` entry. `deadline` and `interrupt` entries make the job
+  incomplete (93), not failed.
+
+`replay` exit codes:
+
+- Once a bundle is written, the exit code is the one `verify` returns for
+  it, with one exception: an operator interrupt always exits with the signal
+  code (130 for SIGINT). If a bundle was closed first, `verify` reports it
+  incomplete (93).
+- Before a bundle exists, no bundle is written:
+  - 64 for usage;
+  - 51 when the plan is missing;
+  - 60 when the plan is invalid or not a replay plan for a supported adapter;
+  - 54 when `--out` exists or cannot be written;
+  - 21 when the toolchain is missing;
+  - 24 when the toolchain differs from the pin, or the host cannot
+    demonstrate a required control. Unlike `run`, `replay` writes no
+    not-started bundle;
+  - 92 when the build fails.
 
 ## Starter project file
 
@@ -530,8 +698,9 @@ that depends on one that could not run is `not_checked`, with the reason.
 - **Project.** `--project` defaults to `fuzzmuster.yaml`. Only when that
   default does not exist is the check `not_checked`; one that exists and
   cannot be read or loaded fails, as an explicit one would.
-- **Seeds.** Every declared target's seed directory is checked with the
-  rules and limits of a plan. A plan checks only its profile's targets, so
+- **Seeds.** Every declared target's seeds, a directory or a list of
+  sources, are checked with the rules and limits of a plan, and the detail
+  counts the distinct seed sources. A plan checks only its profile's targets, so
   the per-plan limits are applied to each mutate profile's seed directories
   together, never to every target's at once.
 - **Profiles.** Each `mutate` profile is checked against the v0 plan rules.

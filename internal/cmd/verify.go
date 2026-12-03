@@ -42,17 +42,21 @@ func newVerifyCmd() *cobra.Command {
 		Long: fmt.Sprintf(`Check a result bundle directory against a trusted plan, reading only local
 files and never the network. The report states three facts separately:
 validity (the bundle is intact and consistent with the plan), completeness
-(every required job reached its planned budget) and observations (findings
-and metrics, which are worker claims). Bodies are never decrypted, and no
-body bytes or finding inputs are printed: findings are named by id and kind.
+(every required job reached its planned budget or, for a replay plan, ran
+every expected case against the pinned seeds) and observations (findings,
+replay failure entries and metrics, which are worker claims). Bodies are
+never decrypted, and no body bytes or finding inputs are printed: findings
+are named by id and kind, and replay failure entries by kind and published
+ordinal label.
 
 --format json writes a document described by
 schemas/fuzzmuster/v0/verify-report.schema.json. See
 docs/design/records-v0.md for the checks.
 
-Exit codes: %d valid, complete and no finding; %d a finding was reported;
-%d valid but incomplete; %d the bundle is invalid; %d the plan or bundle
-path does not exist; %d the plan cannot be used; %d usage.`,
+Exit codes: %d valid, complete, no finding and no failed replay case; %d a
+finding or a failed replay case was reported; %d valid but incomplete; %d
+the bundle is invalid; %d the plan or bundle path does not exist; %d the
+plan cannot be used; %d usage.`,
 			foundry.ExitSuccess, foundry.ExitTestFailure, foundry.ExitTestInterrupted,
 			foundry.ExitDataCorrupt, foundry.ExitFileNotFound, foundry.ExitDataInvalid, foundry.ExitUsage),
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -173,6 +177,9 @@ func reportExit(r *verify.Report) error {
 	case foundry.ExitDataCorrupt:
 		return &ReportExit{r.ExitCode, "the bundle is invalid"}
 	case foundry.ExitTestFailure:
+		if *r.Observations.FindingCount == 0 {
+			return &ReportExit{r.ExitCode, "a replay attempt reported a failed case"}
+		}
 		return &ReportExit{r.ExitCode, "an attempt reported a finding"}
 	case foundry.ExitTestInterrupted:
 		return &ReportExit{r.ExitCode, "the bundle is incomplete"}
@@ -219,11 +226,35 @@ func writeVerifyText(w io.Writer, r *verify.Report) error {
 		if j.Required {
 			req = "required"
 		}
-		out.printf("  job %s (%s): %s, %s, budget reached %t, %d attempts\n", j.JobID, req, j.State, j.Reason, j.BudgetReached, j.Attempts)
+		flag := ""
+		switch {
+		case j.BudgetReached != nil:
+			flag = fmt.Sprintf("budget reached %t", *j.BudgetReached)
+		case j.CasesComplete != nil:
+			flag = fmt.Sprintf("cases complete %t", *j.CasesComplete)
+		}
+		if c := j.Cases; c != nil {
+			if c.Run != nil {
+				flag += fmt.Sprintf(" (%d of %d expected cases ran, %d failed)", *c.Run, c.Expected, *c.Failed)
+			} else {
+				flag += fmt.Sprintf(" (%d expected cases, no per-case evidence)", c.Expected)
+			}
+		}
+		out.printf("  job %s (%s): %s, %s, %s, %d attempts\n", j.JobID, req, j.State, j.Reason, flag, j.Attempts)
 	}
 	out.printf("observations (worker claims): %d findings\n", *r.Observations.FindingCount)
 	for _, f := range *r.Observations.Findings {
 		out.printf("  finding %s %s in job %s, attempt %s\n", f.FindingID, f.Kind, f.JobID, f.AttemptID)
+	}
+	if r.Observations.Failures != nil {
+		out.printf("replay failure entries (worker claims): %d, %d of kind fail\n", len(*r.Observations.Failures), *r.Observations.FailEntryCount)
+		for _, f := range *r.Observations.Failures {
+			label := ""
+			if f.Label != "" {
+				label = " " + f.Label
+			}
+			out.printf("  %s%s in job %s, attempt %s\n", f.Kind, label, f.JobID, f.AttemptID)
+		}
 	}
 	for _, j := range *r.Observations.Jobs {
 		out.printf("  job %s: %d executions", j.JobID, j.Executions)

@@ -40,11 +40,47 @@ type Project struct {
 
 // Target is one fuzz target.
 type Target struct {
-	Name    string `json:"name"`
-	Adapter string `json:"adapter"`
-	Path    string `json:"path"`
-	Entry   string `json:"entry"`
-	Seeds   string `json:"seeds"`
+	Name          string `json:"name"`
+	Adapter       string `json:"adapter"`
+	Path          string `json:"path"`
+	Entry         string `json:"entry"`
+	Seeds         Seeds  `json:"seeds"`
+	ExpectedCases int64  `json:"expected_cases"` // 0 when not declared
+}
+
+// Seeds are a target's reviewed seeds: one directory (Dir), or a list of
+// files and directories (Sources). Both are empty when none are declared.
+type Seeds struct {
+	Dir     string
+	Sources []string
+}
+
+// UnmarshalJSON accepts the two forms the schema admits.
+func (s *Seeds) UnmarshalJSON(b []byte) error {
+	*s = Seeds{}
+	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("[")) {
+		return json.Unmarshal(b, &s.Sources)
+	}
+	return json.Unmarshal(b, &s.Dir)
+}
+
+// None reports whether no seeds are declared.
+func (s Seeds) None() bool { return s.Dir == "" && len(s.Sources) == 0 }
+
+// Key identifies the seeds: targets with the same key share one manifest.
+func (s Seeds) Key() string {
+	if s.Sources == nil {
+		return "dir\x00" + s.Dir
+	}
+	return "list\x00" + strings.Join(s.Sources, "\x00")
+}
+
+// String names the seeds in messages.
+func (s Seeds) String() string {
+	if s.Sources == nil {
+		return s.Dir
+	}
+	return "[" + strings.Join(s.Sources, ", ") + "]"
 }
 
 // Profile is one named way to run the targets.
@@ -126,6 +162,14 @@ func (p *Project) check() error {
 			return fmt.Errorf("target %s is listed twice", t.Name)
 		}
 		names[t.Name] = true
+		// A file reached through two sources would be listed twice.
+		for i, a := range t.Seeds.Sources {
+			for j, b := range t.Seeds.Sources {
+				if i != j && strings.HasPrefix(b, a+"/") {
+					return fmt.Errorf("target %s: seed source %s is inside seed source %s", t.Name, b, a)
+				}
+			}
+		}
 	}
 	for name, prof := range p.Profiles {
 		for _, t := range prof.Targets {

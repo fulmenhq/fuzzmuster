@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "stream": "fuzzmuster.campaign",
+  "record_id": "campaign-38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+  "revision": 1,
+  "payload_contract": "contract: fuzzmuster-campaign/v0",
+  "payload": {
+    "v": 0,
+    "plan_digest": "sha256:38aea21eb42851c31d5267df5ae869122dffbd0c44526dc078dcb95d488c4021",
+    "host_check": {
+      "status": "supported"
+    },
+    "jobs": [
+      {
+        "job_id": "parse",
+        "task_id": "sha256:e1963e1865b9256975c355c873d55a073401485bbcdc414dfba27b65817c26d6",
+        "state": "failed",
+        "reason": "deadline",
+        "cases_complete": false,
+        "attempt": {
+          "stream": "fuzzmuster.attempt",
+          "record_id": "attempt-e282b7ae8cb33af9cd01fa6aee9caa1b14c54266aa6dafa3d0450bd7ce016ef9",
+          "revision": 1,
+          "digest": "sha256:ae39bb6b764efd5495d4088b4fe16dc2affa052e9f4beaf7066a2356907560d8"
+        }
+      },
+      {
+        "job_id": "render",
+        "task_id": "sha256:f9e99897965d40deac369d0befb51cdb58d81a6fa77ff0bafefa901f082c9a85",
+        "state": "succeeded",
+        "reason": "cases_ran",
+        "cases_complete": true,
+        "attempt": {
+          "stream": "fuzzmuster.attempt",
+          "record_id": "attempt-0083de864a43abaf19a8e320fff0991d892f4ff201718c2897dcf824f738c395",
+          "revision": 1,
+          "digest": "sha256:2f176f5b272405f06abc701fab61c95862eff3771f31ea744b9d6a22c8bdf4fa"
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "actor_kind": "process",
+    "actor": "fuzzmuster-collector",
+    "tool": "fuzzmuster 0.0.0-fixture"
+  },
+  "produced_at": {
+    "instant": "2026-11-26T10:10:00.000000Z",
+    "source": "producer_clock"
+  },
+  "classification": {
+    "retention": "standard",
+    "sensitivity": "1-confidential"
+  }
+}

@@ -27,8 +27,10 @@ func newPlanCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plan --profile <name> --revision <commit> --out <plan.json>",
 		Short: "Derive a plan from a project profile, its seeds and a revision",
-		Long: fmt.Sprintf(`Derive a plan from one mutate profile of the project file, the selected
-targets' seed directories and the subject revision, and write it to --out.
+		Long: fmt.Sprintf(`Derive a plan from one profile of the project file, the selected targets'
+seeds and the subject revision, and write it to --out. A mutate profile
+needs a platform, a toolchain and a budget; a replay profile needs a
+toolchain, and a reviewed expected_cases on each of its targets.
 The derivation is deterministic, and the plan digest is printed on stdout.
 The digest, not the file's bytes, is what a run and verify are bound to.
 
@@ -41,8 +43,9 @@ writes a document described by schemas/fuzzmuster/v0/plan-output.schema.json.
 See docs/design/records-v0.md for the derivation.
 
 Exit codes: %d written; %d the project file does not exist; %d a seed
-directory does not exist; %d the project, profile or seeds cannot produce
-a plan; %d an output file exists or cannot be written; %d usage.`,
+directory or seed source does not exist; %d the project, profile or seeds
+cannot produce a plan; %d an output file exists or cannot be written; %d
+usage.`,
 			foundry.ExitSuccess, foundry.ExitFileNotFound, foundry.ExitDirectoryNotFound,
 			foundry.ExitDataInvalid, foundry.ExitFileWriteError, foundry.ExitUsage),
 		Args: cobra.NoArgs,
@@ -124,12 +127,12 @@ a plan; %d an output file exists or cannot be written; %d usage.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&profile, "profile", "", "the mutate profile to plan (required)")
+	f.StringVar(&profile, "profile", "", "the profile to plan (required)")
 	f.StringVar(&projectPath, "project", "fuzzmuster.yaml", "the project file; seed paths are relative to its directory")
 	f.StringVar(&out, "out", "", "the plan file to write; never replaced (required)")
 	f.StringVar(&revision, "revision", "", "the subject revision, asserted by the caller (required)")
 	f.StringVar(&adapterVersion, "adapter-version", "", "the adapter version to record; omitted when not given")
-	f.StringVar(&budget, "budget", "", "per-target budget overriding the profile's (a duration such as PT30M)")
+	f.StringVar(&budget, "budget", "", "per-target budget overriding a mutate profile's (a duration such as PT30M)")
 	f.StringVar(&manifests, "seed-manifests", "", "also write each job's seed manifest to <dir>/<job_id>.json")
 	f.StringVar(&format, "format", "text", "output format: text or json")
 	return cmd

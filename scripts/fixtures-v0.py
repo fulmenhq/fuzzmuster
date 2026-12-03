@@ -873,6 +873,373 @@ def build(out):
         [log],
     )
 
+    # 14. mutate-replay-attempt: a replay-shaped attempt and disposition under
+    # the mutate plan.
+    atts = clean_attempts()
+
+    def as_replay(record):
+        payload = record["payload"]
+        del payload["budget"]
+        payload["cases"] = {
+            "expected": 2,
+            "seed_manifest_digest": next(
+                j["seeds"]["manifest_digest"]
+                for j in plan["jobs"]
+                if j["job_id"] == payload["job_id"]
+            ),
+            "evidence": "per_case",
+            "run": 2,
+            "failed": 0,
+            "complete": True,
+            "failures": [],
+        }
+        payload["outcome_code"] = "cases_ran"
+        return record
+
+    atts[2] = as_replay(atts[2])
+    jobs = [disposition(pd, a["payload"]["job_id"], a) for a in atts[:2]]
+    replayed = replay_disposition(pd, "render_record", atts[2])
+    jobs.append(replayed)
+    camp = campaign_record(pd, jobs, instant(181))
+    bundle = bundle_record(pd, [camp] + atts, instant(182))
+    write_case(
+        out,
+        "mutate-replay-attempt",
+        plan_file,
+        "Under the mutate plan, render_record has a replay attempt (cases, no budget) and a replay disposition (cases_complete).",
+        [camp] + atts,
+        bundle,
+    )
+
+    build_replay(out)
+
+
+# ---------------------------------------------------------------- replay
+
+TOYGO = os.path.join(ROOT, "examples", "toygo")
+TOYGO_JOBS = [
+    # job id, entry, seeds as written in the project file, expected cases
+    ("parse", "FuzzParse", ["testdata/cases.jsonl", "testdata/wire"], 12),
+    ("render", "FuzzRender", "testdata/render", 3),
+]
+
+
+def _files_below(base, rel):
+    """Regular files below base/rel, as forward-slash paths relative to base."""
+    out = []
+    full = os.path.join(base, rel)
+    if os.path.isfile(full):
+        return [rel]
+    for name in sorted(os.listdir(full)):
+        out.extend(_files_below(base, rel + "/" + name))
+    return out
+
+
+def source_manifest(seeds):
+    """The manifest of a target's seeds: one directory (paths relative to it)
+    or a list of files and directories (paths relative to the project root)."""
+    if isinstance(seeds, str):
+        base = os.path.join(TOYGO, seeds)
+        paths = [
+            p.split("/", 1)[1]
+            for p in _files_below(os.path.dirname(base), os.path.basename(base))
+        ]
+    else:
+        base = TOYGO
+        paths = [p for src in seeds for p in _files_below(TOYGO, src)]
+    entries = []
+    for path in paths:
+        with open(os.path.join(base, path), "rb") as handle:
+            data = handle.read()
+        entries.append({"path": path, "digest": byte_digest(data), "length": len(data)})
+    entries.sort(key=lambda entry: entry["path"])
+    return {"v": 0, "entries": entries}
+
+
+def make_replay_plan():
+    with open(os.path.join(TOYGO, "fuzzmuster.yaml"), "rb") as handle:
+        project_bytes = handle.read()
+    manifests = {job: source_manifest(seeds) for job, _, seeds, _ in TOYGO_JOBS}
+    jobs = [
+        {
+            "job_id": job,
+            "target": job,
+            "entry": entry,
+            "required": True,
+            "expected_cases": expected,
+            "seeds": {
+                "manifest_digest": doc_digest(manifests[job]),
+                "count": len(manifests[job]["entries"]),
+            },
+        }
+        for job, entry, _, expected in TOYGO_JOBS
+    ]
+    plan = {
+        "v": 0,
+        "kind": "fuzzmuster.plan",
+        "project": {"name": "toygo", "file_digest": byte_digest(project_bytes)},
+        "source": {"vcs": "git", "revision": REVISION},
+        "profile": {"name": "public", "mode": "replay"},
+        "toolchain": {
+            "adapter": "go-native",
+            "engine": "go-fuzz-native",
+            "toolchain": "go1.26.9",
+        },
+        "required_controls": [
+            {"control": "outputs_outside_worktree"},
+            {"control": "worker_deadline_kill", "duration": "PT5M"},
+        ],
+        "jobs": jobs,
+    }
+    return plan, manifests
+
+
+REPLAY_LIMITS = [
+    {"control": "outputs_outside_worktree", "enforced_by": "supervisor"},
+    {
+        "control": "worker_deadline_kill",
+        "duration": "PT5M",
+        "enforced_by": "supervisor",
+    },
+]
+
+EXPECTED_CASES = {job: expected for job, _, _, expected in TOYGO_JOBS}
+
+
+def replay_attempt(
+    plan,
+    plan_digest,
+    job_id,
+    n=1,
+    result="succeeded",
+    outcome="cases_ran",
+    run=None,
+    failed=0,
+    failures=(),
+    evidence="per_case",
+    seeds=None,
+    complete=None,
+    start=0,
+    extra=None,
+):
+    """A replay attempt. run defaults to the expected count; complete
+    defaults to what the contract says it must be."""
+    tid = task_id(plan_digest, job_id)
+    aid = attempt_id(tid, n)
+    job = next(j for j in plan["jobs"] if j["job_id"] == job_id)
+    expected = job["expected_cases"]
+    if run is None:
+        run = expected
+    if seeds is None:
+        seeds = job["seeds"]["manifest_digest"]
+    per_case = evidence == "per_case"
+    if complete is None:
+        complete = (
+            result == "succeeded"
+            and per_case
+            and seeds == job["seeds"]["manifest_digest"]
+            and run == expected
+        )
+    cases = {
+        "expected": expected,
+        "seed_manifest_digest": seeds,
+        "evidence": evidence,
+        "complete": complete,
+        "failures": [dict(f) for f in failures],
+    }
+    if per_case:
+        cases["run"] = run
+        cases["failed"] = failed
+    payload = {
+        "v": 0,
+        "plan_digest": plan_digest,
+        "job_id": job_id,
+        "task_id": tid,
+        "attempt_n": n,
+        "attempt_id": aid,
+        "result": result,
+        "outcome_code": outcome,
+        "cases": cases,
+        "worker_claims": {
+            "platform": {"os": "linux", "arch": "amd64"},
+            "subject_binary": byte_digest(("synthetic test binary " + job_id).encode()),
+            "toolchain": copy.deepcopy(plan["toolchain"]),
+            "limits": copy.deepcopy(REPLAY_LIMITS),
+            "started_at": instant(start),
+            "ended_at": instant(start + 1),
+        },
+        "observations": {"executions": run if per_case else 0},
+    }
+    if extra is not None:
+        extra(payload)
+    return envelope(
+        "fuzzmuster.attempt",
+        "attempt-" + hexof(aid),
+        "contract: fuzzmuster-attempt/v0",
+        payload,
+        "fuzzmuster-worker",
+        instant(start + 1),
+    )
+
+
+def replay_disposition(plan_digest, job_id, attempt):
+    payload = attempt["payload"]
+    return {
+        "job_id": job_id,
+        "task_id": task_id(plan_digest, job_id),
+        "state": payload["result"],
+        "reason": payload["outcome_code"],
+        "cases_complete": payload["cases"]["complete"]
+        if "cases" in payload
+        else payload["budget"]["reached"],
+        "attempt": pin_of(attempt),
+    }
+
+
+def build_replay(out):
+    plan, manifests = make_replay_plan()
+    pd = doc_digest(plan)
+    plan_file = "toygo-public.plan.json"
+    with open(os.path.join(out, "plans", plan_file), "wb") as handle:
+        handle.write(pretty(plan))
+    os.makedirs(os.path.join(out, "plans", "seed-manifests-toygo"))
+    for job, manifest in manifests.items():
+        with open(
+            os.path.join(out, "plans", "seed-manifests-toygo", job + ".json"), "wb"
+        ) as handle:
+            handle.write(pretty(manifest))
+
+    def case(name, description, parse, render, edit_campaign=None):
+        atts = [parse, render]
+        jobs = [replay_disposition(pd, a["payload"]["job_id"], a) for a in atts]
+        if edit_campaign is not None:
+            edit_campaign(jobs)
+        camp = campaign_record(pd, jobs, instant(10))
+        bundle = bundle_record(pd, [camp] + atts, instant(11))
+        write_case(out, name, plan_file, description, [camp] + atts, bundle)
+
+    def parse_ok(**kw):
+        return replay_attempt(plan, pd, "parse", start=0, **kw)
+
+    def render_ok(**kw):
+        return replay_attempt(plan, pd, "render", start=2, **kw)
+
+    other_seeds = doc_digest({"v": 0, "entries": manifests["render"]["entries"][:-1]})
+
+    case(
+        "replay-complete-clean",
+        "Both targets ran every expected case against the pinned seeds, with no failure.",
+        parse_ok(),
+        render_ok(),
+    )
+    case(
+        "replay-case-failed",
+        "parse ran all 12 cases and one failed (seed#3); render is clean.",
+        parse_ok(failed=1, failures=[{"kind": "fail", "label": "seed#3"}]),
+        render_ok(),
+    )
+    case(
+        "replay-seeds-changed",
+        "One render seed file was missing when the worker hashed its copy: the seed digest differs and the run is incomplete.",
+        parse_ok(),
+        render_ok(result="failed", outcome="seeds_changed", run=2, seeds=other_seeds),
+    )
+    case(
+        "replay-short-count",
+        "parse ran 10 of the 12 expected cases against the pinned seeds.",
+        parse_ok(outcome="case_count_differs", run=10),
+        render_ok(),
+    )
+    case(
+        "replay-evidence-unavailable",
+        "render ran to the end but gave no per-case evidence; it is not complete.",
+        parse_ok(),
+        render_ok(outcome="evidence_unavailable", evidence="unavailable"),
+    )
+    case(
+        "replay-unavailable-failure",
+        "render gave no per-case evidence and reported a failure: one unlabelled fail entry.",
+        parse_ok(),
+        render_ok(
+            outcome="evidence_unavailable",
+            evidence="unavailable",
+            failures=[{"kind": "fail"}],
+        ),
+    )
+    case(
+        "replay-deadline",
+        "parse was killed at its deadline with 7 cases run; seed#7 was in flight.",
+        parse_ok(
+            result="failed",
+            outcome="deadline",
+            run=7,
+            failures=[{"kind": "deadline", "label": "seed#7"}],
+        ),
+        render_ok(),
+    )
+    case(
+        "replay-harness-aborted",
+        "The render test binary died on its second case, which is a fail entry with a withheld label.",
+        parse_ok(),
+        render_ok(
+            result="failed",
+            outcome="harness_aborted",
+            run=2,
+            failed=1,
+            failures=[{"kind": "fail"}],
+        ),
+    )
+    case(
+        "replay-complete-claimed-seeds-differ",
+        "render claims cases_ran and complete, but its seed digest differs from the plan's.",
+        parse_ok(),
+        render_ok(seeds=other_seeds, complete=True),
+    )
+    case(
+        "replay-empty-findings",
+        "The render attempt carries an empty findings list, which a replay attempt leaves out.",
+        parse_ok(),
+        render_ok(extra=lambda p: p["observations"].update({"findings": []})),
+    )
+
+    def render_incomplete(jobs):
+        for j in jobs:
+            if j["job_id"] == "render":
+                j["cases_complete"] = False
+
+    case(
+        "replay-disposition-flag-mismatch",
+        "The campaign says render's cases are not complete; its attempt ran every case.",
+        parse_ok(),
+        render_ok(),
+        render_incomplete,
+    )
+    case(
+        "replay-repeated-label",
+        "parse lists two failures with the same label, seed#3.",
+        parse_ok(
+            failed=2,
+            failures=[
+                {"kind": "fail", "label": "seed#3"},
+                {"kind": "fail", "label": "seed#3"},
+            ],
+        ),
+        render_ok(),
+    )
+
+    def budget_reached(jobs):
+        for j in jobs:
+            if j["job_id"] == "render":
+                j["budget_reached"] = j.pop("cases_complete")
+
+    case(
+        "replay-budget-disposition",
+        "The campaign gives render budget_reached, the mutate flag, instead of cases_complete.",
+        parse_ok(),
+        render_ok(),
+        budget_reached,
+    )
+
 
 # ---------------------------------------------------------------- main
 

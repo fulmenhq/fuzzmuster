@@ -53,7 +53,7 @@ Exit codes, from the first failing check in report order:
   20  the operator configuration cannot be loaded
   21  a toolchain the --profile needs is not on PATH
   51  the --project file does not exist
-  52  a declared seed directory does not exist
+  52  a declared seed directory or seed source does not exist
   60  the project file, a seed or a profile is invalid
   64  usage error`,
 		Args: noArgs,
@@ -181,7 +181,7 @@ func checkSeeds(r *doctor.Report, p *project.Project, path string) {
 		r.Add(doctor.Passed(doctor.Seeds, "no target declares seeds"))
 		return
 	}
-	detail := fmt.Sprintf("%s, %s, for every declared target", count(c.Roots, "seed directory"), count(c.Files, "file"))
+	detail := fmt.Sprintf("%s, %s, for every declared target", count(c.Roots, "seed source"), count(c.Files, "file"))
 	if len(c.Profiles) > 0 {
 		detail += "; within the per-plan limits for mutate profiles " + strings.Join(c.Profiles, ", ")
 	}

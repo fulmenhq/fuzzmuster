@@ -10,7 +10,7 @@ import (
 
 // SeedCheck is what CheckSeeds found.
 type SeedCheck struct {
-	Roots    int      // distinct seed directories declared
+	Roots    int      // distinct seed sources declared: directories, and files in the list form
 	Files    int      // seed files below them
 	Profiles []string // mutate profiles whose seeds were held to the per-plan limits
 }
@@ -28,21 +28,28 @@ func CheckSeeds(p *project.Project, root *os.Root) (*SeedCheck, error) {
 		bytes   int64
 	}
 	used := map[string]usage{}
+	sources := map[string]bool{}
 	c := &SeedCheck{}
 	for _, t := range p.Targets {
-		if t.Seeds == "" {
+		if t.Seeds.None() {
 			continue
 		}
-		if _, ok := used[t.Seeds]; ok {
+		if _, ok := used[t.Seeds.Key()]; ok {
 			continue
 		}
 		d := &DirSeeds{Root: root}
-		m, err := d.Manifest(t.Seeds)
+		m, err := d.Of(t.Seeds)
 		if err != nil {
 			return nil, withPrefix(err, "target "+t.Name+": ")
 		}
-		used[t.Seeds] = usage{d.entries, d.bytes}
-		c.Roots++
+		used[t.Seeds.Key()] = usage{d.entries, d.bytes}
+		if t.Seeds.Sources == nil {
+			sources[t.Seeds.Dir] = true
+		}
+		for _, s := range t.Seeds.Sources {
+			sources[s] = true
+		}
+		c.Roots = len(sources)
 		c.Files += len(m.Entries)
 	}
 
@@ -62,12 +69,12 @@ func CheckSeeds(p *project.Project, root *os.Root) (*SeedCheck, error) {
 		var total usage
 		seen := map[string]bool{}
 		for _, t := range s.targets {
-			if t.Seeds == "" || seen[t.Seeds] {
+			if t.Seeds.None() || seen[t.Seeds.Key()] {
 				continue
 			}
-			seen[t.Seeds] = true
-			total.entries += used[t.Seeds].entries
-			total.bytes += used[t.Seeds].bytes
+			seen[t.Seeds.Key()] = true
+			total.entries += used[t.Seeds.Key()].entries
+			total.bytes += used[t.Seeds.Key()].bytes
 		}
 		if total.entries > entryLimit {
 			return nil, invalid("profile %s: more than %d seed files and directories, the limit per plan", n, entryLimit)

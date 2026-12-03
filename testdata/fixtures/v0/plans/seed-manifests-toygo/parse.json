@@ -1,0 +1,20 @@
+{
+  "v": 0,
+  "entries": [
+    {
+      "path": "testdata/cases.jsonl",
+      "digest": "sha256:cfb50ea3939014771d4019d58a98d2dc260894937370439c4ea2e7da482bca01",
+      "length": 100
+    },
+    {
+      "path": "testdata/wire/host.txt",
+      "digest": "sha256:c122e2cae00a0ca5bb8c93d3cf9bba464a58daa059501c5312208d8884e07aa0",
+      "length": 20
+    },
+    {
+      "path": "testdata/wire/path.txt",
+      "digest": "sha256:3927b19d763abd5341d83e3a5256b7d0bb1104530e64c2d15eff5c89256eb549",
+      "length": 9
+    }
+  ]
+}

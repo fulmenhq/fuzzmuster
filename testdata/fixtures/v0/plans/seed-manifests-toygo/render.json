@@ -1,0 +1,20 @@
+{
+  "v": 0,
+  "entries": [
+    {
+      "path": "equals-in-value.txt",
+      "digest": "sha256:d6cbdb102659e820367cd13fc66a6d6579eeda118f4f41fb9db31a63562d5ee8",
+      "length": 15
+    },
+    {
+      "path": "simple.txt",
+      "digest": "sha256:4f395a2e9ea1c0680348d384135458270e9e6f5af3576151fec246b7b6de98e6",
+      "length": 3
+    },
+    {
+      "path": "spaced.txt",
+      "digest": "sha256:49288210b56b3408df1b4ec7fdab53f9d6527e46dee07756f7dcb3c04b2e7cb0",
+      "length": 16
+    }
+  ]
+}

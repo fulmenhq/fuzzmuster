@@ -82,16 +82,18 @@ func fixtures(parts ...string) string {
 
 func TestExampleProjectFileValidates(t *testing.T) {
 	s := compileAll(t)
-	doc := yamlToJSON(t, filepath.Join(root, "examples", "toyparse", "fuzzmuster.yaml"))
-	if err := s.project.Validate(doc); err != nil {
-		t.Fatal(err)
+	for _, ex := range []string{"toyparse", "toygo"} {
+		doc := yamlToJSON(t, filepath.Join(root, "examples", ex, "fuzzmuster.yaml"))
+		if err := s.project.Validate(doc); err != nil {
+			t.Fatalf("%s: %v", ex, err)
+		}
 	}
 }
 
 func TestPlansAndManifestsValidate(t *testing.T) {
 	s := compileAll(t)
 	plans, _ := filepath.Glob(fixtures("plans", "*.plan.json"))
-	manifests, _ := filepath.Glob(fixtures("plans", "seed-manifests", "*.json"))
+	manifests, _ := filepath.Glob(fixtures("plans", "seed-manifests*", "*.json"))
 	if len(plans) == 0 || len(manifests) == 0 {
 		t.Fatal("no plan or manifest fixtures")
 	}
@@ -174,9 +176,12 @@ func TestCaseInventory(t *testing.T) {
 		"attempt-wrong-job", "changed-artifact", "changed-body", "complete-clean",
 		"conflicting-attempts", "corpus-not-encrypted", "disposition-attempt-mismatch",
 		"identity-mismatch", "incomplete-with-finding", "limit-not-demonstrated",
-		"member-unresolved", "missing-disposition", "plan-mismatch",
-		"private-body-not-encrypted", "public-log-in-mutate", "retry-complete",
-		"retry-repeated-finding-id", "short-budget", "uncited-attempt", "unreferenced-body", "unsupported-host",
+		"member-unresolved", "missing-disposition", "mutate-replay-attempt", "plan-mismatch",
+		"private-body-not-encrypted", "public-log-in-mutate",
+		"replay-budget-disposition", "replay-case-failed", "replay-complete-claimed-seeds-differ",
+		"replay-complete-clean", "replay-deadline", "replay-disposition-flag-mismatch", "replay-empty-findings", "replay-evidence-unavailable",
+		"replay-harness-aborted", "replay-repeated-label", "replay-seeds-changed", "replay-short-count", "replay-unavailable-failure",
+		"retry-complete", "retry-repeated-finding-id", "short-budget", "uncited-attempt", "unreferenced-body", "unsupported-host",
 	}
 	if fmt.Sprint(names) != fmt.Sprint(want) {
 		t.Errorf("cases = %v, want %v", names, want)
@@ -379,6 +384,105 @@ func TestReportSchemaRefusesInconsistentReports(t *testing.T) {
 		r.mutate(doc)
 		if err := s.report.Validate(doc); err == nil {
 			t.Errorf("%s: accepted", r.name)
+		}
+	}
+}
+
+// The replay shapes: each reject differs from a valid replay baseline in one
+// place and must fail; each accept must pass.
+func TestReplaySchemas(t *testing.T) {
+	s := compileAll(t)
+	plan := readJSON(t, fixtures("plans", "toygo-public.plan.json"))
+	mutatePlan := readJSON(t, fixtures("plans", "toyparse-linux-mutate.plan.json"))
+	var campaign, attempt any
+	files, _ := filepath.Glob(filepath.Join(fixtures("cases", "replay-case-failed", "bundle", "records"), "*.json"))
+	for _, f := range files {
+		rec := readJSON(t, f).(map[string]any)
+		switch {
+		case rec["payload_contract"] == "contract: fuzzmuster-campaign/v0":
+			campaign = rec["payload"]
+		case at(rec, "payload", "job_id") == "parse":
+			attempt = rec["payload"]
+		}
+	}
+	if campaign == nil || attempt == nil {
+		t.Fatal("baseline payloads not found")
+	}
+	label := func(l string) func(any) {
+		return func(d any) { obj(d, "cases", "failures", 0)["label"] = l }
+	}
+	for _, tc := range []struct {
+		name   string
+		s      *jsonschema.Schema
+		doc    any
+		mutate func(any)
+		valid  bool
+	}{
+		{"plan: baseline", s.plan, plan, func(any) {}, true},
+		{"plan: replay with a budget", s.plan, plan, func(d any) {
+			obj(d)["budget"] = map[string]any{"per_job": "PT1H", "total": "PT2H"}
+		}, false},
+		{"plan: replay job with a budget", s.plan, plan, func(d any) { obj(d, "jobs", 0)["budget"] = "PT1H" }, false},
+		{"plan: replay job without expected_cases", s.plan, plan, func(d any) { delete(obj(d, "jobs", 0), "expected_cases") }, false},
+		{"plan: replay with a platform", s.plan, plan, func(d any) {
+			obj(d)["platform"] = map[string]any{"os": "linux", "arch": "amd64"}
+		}, true},
+		{"plan: expected_cases 0", s.plan, plan, func(d any) { obj(d, "jobs", 0)["expected_cases"] = 0 }, false},
+		{"plan: mutate job with expected_cases", s.plan, mutatePlan, func(d any) { obj(d, "jobs", 0)["expected_cases"] = 3 }, false},
+		{"plan: mutate without a platform", s.plan, mutatePlan, func(d any) { delete(obj(d), "platform") }, false},
+		{"plan: mutate without a budget", s.plan, mutatePlan, func(d any) { delete(obj(d), "budget") }, false},
+
+		{"campaign: baseline", s.campaign, campaign, func(any) {}, true},
+		{"campaign: both flags", s.campaign, campaign, func(d any) { obj(d, "jobs", 0)["budget_reached"] = true }, false},
+		{"campaign: neither flag", s.campaign, campaign, func(d any) { delete(obj(d, "jobs", 0), "cases_complete") }, false},
+		{"campaign: not_started with cases_complete true", s.campaign, campaign, func(d any) {
+			j := obj(d, "jobs", 0)
+			delete(j, "attempt")
+			j["state"], j["cases_complete"] = "not_started", true
+		}, false},
+
+		{"attempt: baseline", s.attempt, attempt, func(any) {}, true},
+		{"attempt: budget and cases", s.attempt, attempt, func(d any) {
+			obj(d)["budget"] = map[string]any{"planned": "PT1H", "used": "PT1H", "reached": true}
+			obj(d)["artifacts"] = []any{}
+			obj(d, "observations")["coverage"], obj(d, "observations")["findings"] = []any{}, []any{}
+		}, false},
+		{"attempt: neither budget nor cases", s.attempt, attempt, func(d any) { delete(obj(d), "cases") }, false},
+		{"attempt: replay keys present are left to verify", s.attempt, attempt, func(d any) {
+			obj(d)["artifacts"] = []any{}
+			obj(d, "observations")["findings"] = []any{}
+		}, true},
+		{"attempt: unavailable evidence with run", s.attempt, attempt, func(d any) {
+			c := obj(d, "cases")
+			c["evidence"] = "unavailable"
+			delete(c, "failed")
+		}, false},
+		{"attempt: per_case without failed", s.attempt, attempt, func(d any) { delete(obj(d, "cases"), "failed") }, false},
+		{"attempt: unknown failure kind", s.attempt, attempt, func(d any) { obj(d, "cases", "failures", 0)["kind"] = "panic" }, false},
+		{"attempt: failure message", s.attempt, attempt, func(d any) { obj(d, "cases", "failures", 0)["message"] = "x" }, false},
+		{"attempt: expected_cases over the cap", s.attempt, attempt, func(d any) { obj(d, "cases")["expected"] = 1000001 }, false},
+		{"label: seed#0", s.attempt, attempt, label("seed#0"), true},
+		{"label: seed#9999999", s.attempt, attempt, label("seed#9999999"), true},
+		{"label: absent", s.attempt, attempt, func(d any) { delete(obj(d, "cases", "failures", 0), "label") }, true},
+		{"label: leading zero", s.attempt, attempt, label("seed#012"), false},
+		{"label: negative", s.attempt, attempt, label("seed#-1"), false},
+		{"label: exponent", s.attempt, attempt, label("seed#1e3"), false},
+		{"label: space", s.attempt, attempt, label("seed# 1"), false},
+		{"label: trailing newline", s.attempt, attempt, label("seed#12\n"), false},
+		{"label: fullwidth digit", s.attempt, attempt, label("seed#１"), false},
+		{"label: too long", s.attempt, attempt, label("seed#12345678"), false},
+		{"label: qualified", s.attempt, attempt, label("FuzzParse/seed#3"), false},
+		{"label: file name", s.attempt, attempt, label("crash-1a2b"), false},
+		{"label: empty", s.attempt, attempt, label(""), false},
+	} {
+		doc := clone(t, tc.doc)
+		tc.mutate(doc)
+		err := tc.s.Validate(doc)
+		if tc.valid && err != nil {
+			t.Errorf("%s: rejected: %v", tc.name, err)
+		}
+		if !tc.valid && err == nil {
+			t.Errorf("%s: accepted", tc.name)
 		}
 	}
 }

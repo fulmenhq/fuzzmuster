@@ -1,0 +1,4 @@
+{
+  "plan": "../../plans/toyparse-linux-mutate.plan.json",
+  "description": "Under the mutate plan, render_record has a replay attempt (cases, no budget) and a replay disposition (cases_complete)."
+}

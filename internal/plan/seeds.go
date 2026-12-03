@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/fulmenhq/fuzzmuster/internal/project"
 )
 
 // Seed walk limits.
@@ -47,10 +49,9 @@ type Entry struct {
 	Length int64  `json:"length"`
 }
 
-// SeedReader builds the manifest of a seed root given relative to the
-// project root; "" means the target declares no seeds.
+// SeedReader builds the manifest of a target's seeds.
 type SeedReader interface {
-	Manifest(root string) (Manifest, error)
+	Of(s project.Seeds) (Manifest, error)
 }
 
 // DirSeeds reads seed roots below a project root, confined to it. A seed
@@ -110,6 +111,113 @@ func (d *DirSeeds) Manifest(root string) (Manifest, error) {
 		d.read = map[string]Manifest{}
 	}
 	d.read[root] = m
+	return m, nil
+}
+
+// Of builds the manifest of a target's seeds: Manifest for one directory,
+// Sources for a list.
+func (d *DirSeeds) Of(s project.Seeds) (Manifest, error) {
+	if s.Sources != nil {
+		return d.Sources(s.Sources)
+	}
+	return d.Manifest(s.Dir)
+}
+
+// Sources builds one manifest over a list of seed files and directories,
+// each relative to the project root, with the rules Manifest applies. Entry
+// paths are relative to the project root. The project file refuses a source
+// inside another, so no file is listed twice.
+func (d *DirSeeds) Sources(sources []string) (Manifest, error) {
+	m := Manifest{V: 0, Entries: []Entry{}}
+	type resolved struct {
+		src   string
+		parts []string
+		chain []listedDir // the project root's children down to the source itself
+	}
+	var all []resolved
+	for _, src := range sources {
+		parts := strings.Split(src, "/")
+		var chain []listedDir
+		for i := range parts {
+			p := strings.Join(parts[:i+1], "/")
+			info, err := d.Root.Lstat(p)
+			last := i == len(parts)-1
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				return m, &Error{MissingSeedDir, "seed source " + src + " does not exist"}
+			case err != nil:
+				return m, invalid("seed source %s: %v", src, pathErr(err))
+			case last && info.Mode().IsRegular():
+			case !info.IsDir():
+				return m, invalid("seed source %s: %s is not a directory or regular file (links are refused)", src, p)
+			}
+			chain = append(chain, listedDir{p, info})
+		}
+		all = append(all, resolved{src, parts, chain})
+	}
+	// The project file compares sources as strings. On a file system that
+	// folds case, or through a hard link, two different strings can name
+	// one file, so sources are compared again by identity: none may be
+	// another, or lie inside another.
+	for _, a := range all {
+		top := a.chain[len(a.chain)-1].info
+		for _, b := range all {
+			if a.src == b.src {
+				continue
+			}
+			for k, l := range b.chain {
+				if os.SameFile(top, l.info) {
+					if k == len(b.chain)-1 {
+						return m, invalid("seed source %s is the same file as seed source %s", b.src, a.src)
+					}
+					return m, invalid("seed source %s is inside seed source %s", b.src, a.src)
+				}
+			}
+		}
+	}
+	for _, r := range all {
+		src, parts, chain := r.src, r.parts, r.chain
+		info := chain[len(chain)-1].info
+		if info.Mode().IsRegular() {
+			if d.entries++; d.entries > entryLimit {
+				return m, invalid("more than %d seed files and directories, the limit per plan", entryLimit)
+			}
+			if len(m.Entries) == fileLimit {
+				return m, invalid("more than %d seed files", fileLimit)
+			}
+			if info.Size() < 0 || info.Size() > byteLimit-d.bytes {
+				return m, invalid("seeds exceed %d bytes, the limit per plan", byteLimit)
+			}
+			d.bytes += info.Size()
+			e, err := d.hashSeed(src, parts[len(parts)-1], src, info, chain[:len(chain)-1])
+			if err != nil {
+				return m, err
+			}
+			m.Entries = append(m.Entries, e)
+			continue
+		}
+		dir, err := d.openDir(src, parts[len(parts)-1], info, chain[:len(chain)-1])
+		if err != nil {
+			return m, invalid("seed source %s: %v", src, err)
+		}
+		sub := Manifest{V: 0, Entries: []Entry{}}
+		err = d.walk(dir, src, "", 0, chain, &sub)
+		_ = dir.Close()
+		if err != nil {
+			return m, err
+		}
+		for _, e := range sub.Entries {
+			e.Path = src + "/" + e.Path
+			if len(e.Path) > 256 {
+				return m, invalid("seed %s: paths are at most 256 bytes", quote(e.Path))
+			}
+			if len(m.Entries) == fileLimit {
+				return m, invalid("more than %d seed files", fileLimit)
+			}
+			m.Entries = append(m.Entries, e)
+		}
+	}
+	sort.Slice(m.Entries, func(i, j int) bool { return m.Entries[i].Path < m.Entries[j].Path })
 	return m, nil
 }
 

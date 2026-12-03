@@ -1,0 +1,4 @@
+{
+  "plan": "../../plans/toygo-public.plan.json",
+  "description": "parse ran 10 of the 12 expected cases against the pinned seeds."
+}

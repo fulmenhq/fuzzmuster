@@ -1,0 +1,4 @@
+{
+  "plan": "../../plans/toygo-public.plan.json",
+  "description": "The campaign gives render budget_reached, the mutate flag, instead of cases_complete."
+}

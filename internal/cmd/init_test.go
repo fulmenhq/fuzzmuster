@@ -72,7 +72,7 @@ func TestInitOnTheSyntheticProject(t *testing.T) {
 	}
 	for i, tg := range got.Targets {
 		w := want.Targets[i]
-		if tg.Name != w.Name || tg.Adapter != w.Adapter || tg.Path != w.Path || tg.Entry != w.Entry || tg.Seeds != "" {
+		if tg.Name != w.Name || tg.Adapter != w.Adapter || tg.Path != w.Path || tg.Entry != w.Entry || !tg.Seeds.None() {
 			t.Errorf("target %d: %+v, want %+v without seeds", i, tg, w)
 		}
 	}

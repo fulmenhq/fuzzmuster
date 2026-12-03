@@ -61,8 +61,8 @@ func TestCasesMatchHandWrittenExpectations(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirs, _ := filepath.Glob(filepath.Join(fixtures, "cases", "*"))
-	if len(dirs) != 21 {
-		t.Fatalf("found %d cases, want 21", len(dirs))
+	if len(dirs) != 35 {
+		t.Fatalf("found %d cases, want 35", len(dirs))
 	}
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {

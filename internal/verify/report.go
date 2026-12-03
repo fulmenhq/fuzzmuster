@@ -42,21 +42,43 @@ type Completeness struct {
 
 // JobState is a job's disposition, as checked against the trusted plan.
 type JobState struct {
-	JobID         string `json:"job_id"`
-	Required      bool   `json:"required"`
-	State         string `json:"state"`
-	Reason        string `json:"reason"`
-	BudgetReached bool   `json:"budget_reached"`
-	Attempts      int    `json:"attempts"`
+	JobID         string    `json:"job_id"`
+	Required      bool      `json:"required"`
+	State         string    `json:"state"`
+	Reason        string    `json:"reason"`
+	BudgetReached *bool     `json:"budget_reached,omitempty"` // mutate
+	CasesComplete *bool     `json:"cases_complete,omitempty"` // replay
+	Attempts      int       `json:"attempts"`
+	Cases         *JobCases `json:"cases,omitempty"` // replay, from the supplying attempt
+}
+
+// JobCases is a replay job's case counts: expected from the trusted plan,
+// the rest as the supplying attempt reported them.
+type JobCases struct {
+	Expected int64  `json:"expected"`
+	Evidence string `json:"evidence"`
+	Run      *int64 `json:"run,omitempty"`
+	Failed   *int64 `json:"failed,omitempty"`
 }
 
 // Observations are worker claims, not_assessed for an invalid bundle.
 type Observations struct {
-	Status       string        `json:"status"`
-	Basis        string        `json:"basis,omitempty"`
-	FindingCount *int          `json:"finding_count,omitempty"`
-	Findings     *[]Finding    `json:"findings,omitempty"`
-	Jobs         *[]JobMetrics `json:"jobs,omitempty"`
+	Status         string        `json:"status"`
+	Basis          string        `json:"basis,omitempty"`
+	FindingCount   *int          `json:"finding_count,omitempty"`
+	Findings       *[]Finding    `json:"findings,omitempty"`
+	Jobs           *[]JobMetrics `json:"jobs,omitempty"`
+	FailEntryCount *int          `json:"fail_entry_count,omitempty"` // replay
+	Failures       *[]Failure    `json:"failures,omitempty"`         // replay
+}
+
+// Failure is a replay failure entry: its kind, and its label only when the
+// attempt published one.
+type Failure struct {
+	JobID     string `json:"job_id"`
+	AttemptID string `json:"attempt_id"`
+	Kind      string `json:"kind"`
+	Label     string `json:"label,omitempty"`
 }
 
 // Finding names a reported finding by id and kind only.

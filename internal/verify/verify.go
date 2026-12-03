@@ -95,6 +95,21 @@ func Verify(fsys fs.FS, planRaw []byte) (*Report, error) {
 	return v.run(), nil
 }
 
+// LoadPlan admits a trusted plan by the rules verify applies to --plan, and
+// returns it with its document digest. The error is a *PlanError when the
+// plan cannot be used.
+func LoadPlan(raw []byte) (*records.Plan, string, error) {
+	val, err := records.NewValidator()
+	if err != nil {
+		return nil, "", err
+	}
+	p, err := loadPlan(val, raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return &p.Plan, p.digest, nil
+}
+
 func loadPlan(val *records.Validator, raw []byte) (plan, error) {
 	var p plan
 	doc, err := canonjson.Parse(raw, MaxPlanBytes)

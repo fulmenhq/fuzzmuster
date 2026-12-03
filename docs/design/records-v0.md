@@ -1,7 +1,8 @@
 # Records v0: project file, plan and result
 
-Status: draft. `init`, `doctor`, `plan` (mutate and replay profiles) and
-`verify` are implemented; `run` and `replay` are not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
+Status: draft. `init`, `doctor`, `plan` (mutate and replay profiles),
+`replay` (go-native targets, Linux and macOS) and `verify` are implemented;
+`run` is not yet. The schemas are in [`schemas/fuzzmuster/v0/`](../../schemas/fuzzmuster/v0/), the
 fixtures in [`testdata/fixtures/v0/`](../../testdata/fixtures/v0/) and the
 synthetic project in [`examples/toyparse/`](../../examples/toyparse/).
 
@@ -397,13 +398,13 @@ target, the failure kind and the label when one is published (see Replay).
 
 ## Control vocabulary
 
-| Control                    | Value       | Meaning                                                                                                                       |
-| -------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `engine_input_timeout`     | `duration`  | The engine aborts an input that runs longer (libFuzzer `-timeout`)                                                            |
-| `engine_rss_limit`         | `mebibytes` | The engine aborts when resident memory exceeds the limit (libFuzzer `-rss_limit_mb`)                                          |
-| `memory_ceiling`           | `mebibytes` | A hard ceiling enforced when an allocation happens: a container or VM memory controller with swap off, one worker per ceiling |
-| `worker_deadline_kill`     | `duration`  | At the deadline the worker is killed from outside the call, and the in-flight input is kept                                   |
-| `outputs_outside_worktree` | none        | Corpus, cache and findings are written outside the source checkout                                                            |
+| Control                    | Value       | Meaning                                                                                                                                                         |
+| -------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `engine_input_timeout`     | `duration`  | The engine aborts an input that runs longer (libFuzzer `-timeout`)                                                                                              |
+| `engine_rss_limit`         | `mebibytes` | The engine aborts when resident memory exceeds the limit (libFuzzer `-rss_limit_mb`)                                                                            |
+| `memory_ceiling`           | `mebibytes` | A hard ceiling enforced when an allocation happens: a container or VM memory controller with swap off, one worker per ceiling                                   |
+| `worker_deadline_kill`     | `duration`  | At the deadline the worker is killed from outside the call; the record keeps a `deadline` entry, labelled with the in-flight case when known, but no input body |
+| `outputs_outside_worktree` | none        | Corpus, cache and findings are written outside the source checkout                                                                                              |
 
 A required control is either demonstrated on the host or the run does not
 start. `enforced_by` in an attempt records what enforced each control:
@@ -430,7 +431,8 @@ run and `verify` are bound to it, and the bytes of the written file
 (indentation, key order) are not.
 
 - **Profile.** v0 plans cover a `mutate` profile with a `platform` and a
-  `toolchain`, and a `replay` profile with a `toolchain` (see Replay). A
+  `toolchain`, and a `replay` profile with a `toolchain` and a
+  `worker_deadline_kill` requirement (see Replay). A
   profile missing what its mode needs, and a profile whose targets use more
   than one adapter, are refused. The
   toolchain must name exactly the adapter's toolchain (`rust` for
@@ -527,15 +529,29 @@ every case the reviewer expected ran against the pinned seeds.
   so a replay result holds for one bundle on one platform. The plan has no
   `budget`, and its jobs carry `expected_cases` in place of one; the plan
   schema makes these mode-specific. Controls are carried as declared;
-  `worker_deadline_kill` is the per-target deadline. A target without seeds
-  is allowed. Its manifest is empty, so only the count and the test binary,
-  built from the pinned revision, pin its cases.
+  `worker_deadline_kill` is the per-target deadline. A new replay is
+  admitted only when its plan requires it: `plan` refuses a replay profile
+  without it (60), and `replay` checks the plan it is given independently
+  (60), before any build or bundle output. A requirement the host cannot
+  enforce is 24. This is admission for new replays only: `verify` still
+  reads a bundle under the plan it was written for. A target without seeds
+  is allowed. Its manifest is empty, so only the count and the test binary
+  pin its cases. The binary digest names the executable bytes, and the
+  project and seed digests name their own inputs; none of them proves that
+  the binary was built from the plan's asserted revision.
 - **Seed digest.** `cases.seed_manifest_digest` is the manifest of the seed
   files as the harness read them. The worker copies the sources to a private
   snapshot, hashes the copy, runs the harness from that same copy, and
   hashes it again afterwards. Either hash differing from the plan's is
   `seeds_changed`, and that outcome then takes precedence over every other;
   the attempt reports the digest that differed, the first if both did.
+  A readable but changed manifest is reported as its measured digest. When
+  the worker cannot read the manifest at all (a missing source, or a link
+  or special file where the plan saw a file), it reports the fixed value
+  `sha256:ff29f858a7fd2a9adea287b772ed277b43e448d95da77d1b55ef33508c1429b0`,
+  the digest of the JCS document `{"unreadable":true,"v":0}`, which no
+  manifest can equal; it means the worker could not measure the manifest,
+  and the outcome is `seeds_changed`.
   It is a worker claim, not a content attestation. `verify` compares it with
   the plan and never reads seed files, so a worker that copies the plan's
   digest verifies. A reviewer who has the sources recomputes the manifest
@@ -588,7 +604,7 @@ every case the reviewer expected ran against the pinned seeds.
   | ---------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
   | `cases_ran`            | `succeeded` | The harness ran to the end and ran `expected` cases. Failed cases are observations, as findings are |
   | `case_count_differs`   | `succeeded` | The harness ran to the end and ran a different number of cases                                      |
-  | `evidence_unavailable` | `succeeded` | The harness ran to the end and gave no per-case evidence                                            |
+  | `evidence_unavailable` | `succeeded` | The harness ended without per-case evidence, or with a failure no case explains                     |
   | `harness_aborted`      | `failed`    | The harness died on a case, which is a `fail` entry                                                 |
   | `seeds_changed`        | `failed`    | A seed hash differed from the plan's, before or after the run                                       |
   | `host_lost`            | `abandoned` | The worker lost the host; no verdict on the cases in flight                                         |
@@ -640,16 +656,19 @@ Verify, for a replay plan:
 
 - Once a bundle is written, the exit code is the one `verify` returns for
   it, with one exception: an operator interrupt always exits with the signal
-  code (130 for SIGINT). If a bundle was closed first, `verify` reports it
-  incomplete (93).
+  code (130 for SIGINT, 143 for SIGTERM). The shell exit and the offline
+  verdict differ: a bundle closed on an interrupt verifies as incomplete
+  (93) when it carries no `fail` entry, and as 91 when a case failed before
+  the interrupt.
 - Before a bundle exists, no bundle is written:
   - 64 for usage;
   - 51 when the plan is missing;
-  - 60 when the plan is invalid or not a replay plan for a supported adapter;
+  - 60 when the plan is invalid, not a replay plan for a supported adapter,
+    or does not require `worker_deadline_kill`;
   - 54 when `--out` exists or cannot be written;
   - 21 when the toolchain is missing;
-  - 24 when the toolchain differs from the pin, or the host cannot
-    demonstrate a required control. Unlike `run`, `replay` writes no
+  - 24 when the toolchain differs from the pin, the host platform differs
+    from the plan's, or the host cannot demonstrate a required control. Unlike `run`, `replay` writes no
     not-started bundle;
   - 92 when the build fails.
 

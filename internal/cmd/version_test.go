@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -44,6 +45,17 @@ func setHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	// A go command run under this home (replay's toolchain probe) must not
+	// start Go's telemetry sidecar, which outlives it and writes here.
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	// Windows keeps it under AppData, outside this home; replay does not
+	// run there.
+	if cfg, err := os.UserConfigDir(); err == nil && runtime.GOOS != "windows" {
+		dir := filepath.Join(cfg, "go", "telemetry")
+		if os.MkdirAll(dir, 0o700) != nil || os.WriteFile(filepath.Join(dir, "mode"), []byte("off\n"), 0o600) != nil {
+			t.Fatal("cannot set Go telemetry off in the test home")
+		}
+	}
 	return home
 }
 
@@ -240,7 +252,7 @@ func TestLogLevelFromEnvironment(t *testing.T) {
 
 func TestNoArgumentsPrintsHelp(t *testing.T) {
 	code, out, err := runRoot(t, fixtureInfo())
-	if code != foundry.ExitSuccess || !strings.Contains(out, "only the\nversion, envinfo, doctor, init, plan and verify commands are implemented") {
+	if code != foundry.ExitSuccess || !strings.Contains(out, "only the\nversion, envinfo, doctor, init, plan, replay and verify commands are\nimplemented") {
 		t.Fatalf("code=%d err=%v out=%q", code, err, out)
 	}
 }
@@ -256,7 +268,7 @@ func TestOnlyImplementedCommandsAreListed(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"doctor", "envinfo", "init", "plan", "verify", "version"}
+	want := []string{"doctor", "envinfo", "init", "plan", "replay", "verify", "version"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("available commands %v, want %v; do not list a command that is not implemented", names, want)
 	}

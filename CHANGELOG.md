@@ -28,6 +28,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`--format json`, `schemas/fuzzmuster/v0/plan-output.schema.json`).
   Output files are never replaced. `--budget`, `--adapter-version` and
   `--seed-manifests` are optional.
+- `replay --plan <plan.json> --out <bundle-dir>`: runs a go-native replay
+  plan. Each target's package is built once with `go test -c -trimpath` in a
+  private environment (no caller `GOFLAGS`, credentials or `go env` file,
+  no version control downloads, Go telemetry off, an explicit module mode,
+  the module cache checked with `go mod verify`), and each
+  job runs every reviewed seed once against a read-only copy of its seeds,
+  under the plan's deadline, in its own process group. Harness output goes
+  to a private log, never to the console or the bundle. The bundle is
+  verified as written, and the exit code is `verify`'s (0, 91 or 93), or
+  130/143 after an interrupt; refusals exit 51, 54, 60, 21, 24 or 92 and
+  write nothing (`--format json`,
+  `schemas/fuzzmuster/v0/replay-output.schema.json`). Linux and macOS only.
+- `plan` refuses a replay profile that does not require
+  `worker_deadline_kill`.
 - `verify <bundle-dir> --plan <plan.json>`: checks a result bundle against a
   trusted plan and reports validity, completeness and observations
   separately (`--format json`, `schemas/fuzzmuster/v0/verify-report.schema.json`),

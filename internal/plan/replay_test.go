@@ -11,11 +11,11 @@ import (
 	"github.com/fulmenhq/fuzzmuster/internal/project"
 )
 
-// replayable makes the example's replay profile plannable: a toolchain, and
-// a reviewed case count on every target.
+// replayable makes the example's replay profile plannable: a toolchain, a
+// deadline requirement, and a reviewed case count on every target.
 func replayable(t *testing.T, dir string) {
 	t.Helper()
-	editProject(t, dir, "    mode: replay\n", "    mode: replay\n    toolchain:\n      rust: nightly-2026-11-01\n")
+	editProject(t, dir, "    mode: replay\n", "    mode: replay\n    toolchain:\n      rust: nightly-2026-11-01\n"+deadlineReq)
 	for _, s := range []string{"parse_record", "parse_stream", "render_record"} {
 		editProject(t, dir, "    seeds: fuzz/seeds/"+s+"\n", "    seeds: fuzz/seeds/"+s+"\n    expected_cases: 7\n")
 	}
@@ -88,7 +88,21 @@ func TestReplayRefusals(t *testing.T) {
 	editProject(t, dir, "    seeds: fuzz/seeds/parse_stream\n    expected_cases: 7\n", "    seeds: fuzz/seeds/parse_stream\n")
 	_, err := derive(t, dir, "public", Options{})
 	wantKind(t, err, Invalid, "target parse_stream declares no expected_cases")
+
+	// A replay never runs without a deadline: a replay profile that does not
+	// require worker_deadline_kill is refused, with no requirements or with
+	// other requirements only.
+	for _, reqs := range []string{"", "    requires:\n      - control: outputs_outside_worktree\n"} {
+		dir = copyExample(t)
+		replayable(t, dir)
+		editProject(t, dir, deadlineReq, reqs)
+		_, err = derive(t, dir, "public", Options{})
+		wantKind(t, err, Invalid, "without a worker_deadline_kill requirement")
+	}
 }
+
+// deadlineReq is the requires block replayable adds to the replay profile.
+const deadlineReq = "    requires:\n      - control: worker_deadline_kill\n        duration: PT5M\n"
 
 // The project schema bounds expected_cases.
 func TestExpectedCasesBounds(t *testing.T) {

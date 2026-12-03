@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.fulmenhq.dev/fuzzmuster/v0/replay-output.schema.json",
+  "title": "fuzzmuster replay output",
+  "description": "Output of `fuzzmuster replay --format json`, written whenever a bundle is, including after an interrupt. The per-job detail is in the bundle; `fuzzmuster verify --format json` reports it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "plan_digest",
+    "bundle",
+    "exit_code"
+  ],
+  "properties": {
+    "v": {
+      "const": 0
+    },
+    "plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "bundle": {
+      "description": "The bundle directory, as given to --out.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "exit_code": {
+      "description": "The command's exit code: verify's verdict for the bundle (0, 91 or 93), or the signal code after an interrupt (130 for SIGINT, 143 for SIGTERM).",
+      "enum": [
+        0,
+        91,
+        93,
+        130,
+        143
+      ]
+    }
+  }
+}

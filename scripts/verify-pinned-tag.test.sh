@@ -88,6 +88,13 @@ git -C "$fixture" config gpg.program gpg
 git -C "$fixture" config commit.gpgsign false
 mkdir -p "$fixture/docs/security" "$fixture/keys" "$fixture/scripts" "$fixture/config/release"
 cp "$root/scripts/verify-pinned-tag.sh" "$root/scripts/validate-release-anchors.sh" "$root/scripts/release-decernor.sh" "$fixture/scripts/"
+cp "$root/scripts/release-workflow-pin.py" "$fixture/scripts/"
+# A minimal reviewed release workflow and its digest pin: the verifier checks
+# them in the tagged commit.
+mkdir -p "$fixture/.github/workflows"
+printf 'on:\n  push:\n    tags: [v*]\npermissions:\n  contents: read\njobs: {}\n' > "$fixture/.github/workflows/release.yml"
+printf '%s  .github/workflows/release.yml\n' "$(shasum -a 256 "$fixture/.github/workflows/release.yml" | cut -c1-64)" \
+    > "$fixture/config/release/release-workflow.sha256"
 printf '%s\n' 'Release Fixture <release-fixture@example.invalid>' > "$fixture/config/release/tagger-identity.txt"
 printf '%s\n' "$subkey" > "$fixture/config/release/signing-subkey.txt"
 gpg --batch --armor --export "$primary" > "$fixture/docs/security/release-signing-keys.asc"
@@ -109,7 +116,7 @@ printf 'fixture\n' > "$fixture/file"
 printf 'Fixture release\n' > "$scratch/message.txt"
 git -C "$fixture" config user.name 'Release Fixture'
 git -C "$fixture" config user.email release-fixture@example.invalid
-git -C "$fixture" add file docs/security keys config scripts
+git -C "$fixture" add file docs/security keys config scripts .github
 git -C "$fixture" commit -qm fixture
 good="$(git -C "$fixture" rev-parse HEAD)"
 export FUZZMUSTER_RELEASE_TAG=v1.2.3
@@ -181,6 +188,24 @@ commit_and_expect_fail
 git -C "$fixture" rm -q config/release/signing-subkey.txt
 commit_and_expect_fail
 echo '[ok] committed signing-subkey selector controls passed'
+# A tagged commit whose release workflow differs from its reviewed digest fails,
+# with the checker's own cause.
+printf '# unreviewed\n' >> "$fixture/.github/workflows/release.yml"
+git -C "$fixture" add -A
+git -C "$fixture" commit -qm 'unreviewed workflow'
+retag "$subkey!"
+if verify > "$scratch/out" 2>&1; then
+    echo 'error: a tag whose workflow differs from its pin verified' >&2
+    exit 1
+fi
+grep -qF 'release.yml differs from its reviewed digest' "$scratch/out" || {
+    cat "$scratch/out" >&2
+    exit 1
+}
+git -C "$fixture" reset -q --hard "$good"
+retag "$subkey!"
+verify > /dev/null
+echo '[ok] workflow digest pin checked in the tagged commit'
 # The working tree is never the trust root: a tampered or deleted working-tree
 # pin and anchors cannot change the result while the commit is unchanged.
 printf 'gpg %s\n' "$(printf '%040d' 0)" > "$fixture/keys/expected-fingerprints.txt"

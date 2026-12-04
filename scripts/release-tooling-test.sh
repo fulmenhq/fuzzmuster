@@ -50,6 +50,14 @@ cat > "$sealed_home/.gitconfig" << 'GITCONFIG'
 [init]
 	defaultBranch = main
 GITCONFIG
+# The workflow pin check needs PyYAML, which may be installed in the Python
+# user site under the real HOME. Expose that one directory, by symlink at the
+# same relative path, inside the sealed home; nothing else of HOME is visible.
+user_site="$("${PYTHON:-python3}" -P -B -E -c 'import site; print(site.getusersitepackages())' 2> /dev/null || true)"
+if [[ -n "$user_site" && "$user_site" == "$HOME"/* && -d "$user_site" ]]; then
+    mkdir -p "$sealed_home/$(dirname "${user_site#"$HOME"/}")"
+    ln -s "$user_site" "$sealed_home/${user_site#"$HOME"/}"
+fi
 sealed() {
     env ${scrub[@]+"${scrub[@]}"} HOME="$sealed_home" XDG_CONFIG_HOME="$sealed_home/.config" \
         GIT_CONFIG_NOSYSTEM=1 "$@"

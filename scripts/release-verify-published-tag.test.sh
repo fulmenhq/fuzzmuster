@@ -36,9 +36,15 @@ git -C "$src" config gpg.format openpgp
 git -C "$src" config gpg.program gpg
 git -C "$src" config commit.gpgsign false
 mkdir -p "$src/scripts" "$src/docs/security" "$src/keys" "$src/config/release"
-cp "$root/scripts/"{verify-pinned-tag.sh,validate-release-anchors.sh,release-verify-published-tag.sh,release-decernor.sh,release-gh.sh} "$src/scripts/"
+cp "$root/scripts/"{verify-pinned-tag.sh,validate-release-anchors.sh,release-verify-published-tag.sh,release-decernor.sh,release-gh.sh,release-workflow-pin.py} "$src/scripts/"
 printf '%s\n' 'Release Fixture <release-fixture@example.invalid>' > "$src/config/release/tagger-identity.txt"
 printf '%s\n' "$subkey" > "$src/config/release/signing-subkey.txt"
+# A minimal reviewed release workflow and its digest pin: the verifier checks
+# them in the tagged commit.
+mkdir -p "$src/.github/workflows"
+printf 'on:\n  push:\n    tags: [v*]\npermissions:\n  contents: read\njobs: {}\n' > "$src/.github/workflows/release.yml"
+printf '%s  .github/workflows/release.yml\n' "$(shasum -a 256 "$src/.github/workflows/release.yml" | cut -c1-64)" \
+    > "$src/config/release/release-workflow.sha256"
 gpg --batch --armor --export "$primary" > "$src/docs/security/release-signing-keys.asc"
 "$bin" fingerprint "$src/docs/security/release-signing-keys.asc" --class public --kind gpg \
     --format ndjson --path-mode none --gpg-role primary > "$scratch/gpg.ndjson"
@@ -82,7 +88,7 @@ export PATH="$scratch/bin:$PATH" FIXTURE_REMOTE="$scratch/remote.git" FUZZMUSTER
 export FUZZMUSTER_GPG_SIGNING_FINGERPRINT="$primary"
 
 # The operator's trusted checkout carries the current verifier and helpers.
-cp "$root/scripts/"{verify-pinned-tag.sh,validate-release-anchors.sh,release-verify-published-tag.sh,release-decernor.sh,release-gh.sh} "$op/scripts/"
+cp "$root/scripts/"{verify-pinned-tag.sh,validate-release-anchors.sh,release-verify-published-tag.sh,release-decernor.sh,release-gh.sh,release-workflow-pin.py} "$op/scripts/"
 gate() { (cd "$op" && ./scripts/release-verify-published-tag.sh); }
 expect_fail() {
     if gate > "$scratch/out" 2>&1; then
@@ -116,6 +122,31 @@ git -C "$scratch/remote.git" update-ref refs/tags/v1.2.3 "$commit"
 expect_fail 'annotated tag required'
 
 # Restore a valid signed tag: passes again.
+sign_tag 'Fixture release'
+git -C "$src" push -q --force origin refs/tags/v1.2.3
+gate > /dev/null
+
+# The machine-readable anchor names the verified object and commit, and a
+# recorded anchor binds the remote object and commit.
+good_object="$(git -C "$scratch/remote.git" rev-parse refs/tags/v1.2.3)"
+FUZZMUSTER_ANCHOR_OUT="$scratch/anchor" gate > /dev/null
+[[ "$(cat "$scratch/anchor")" == "$(printf 'tag=v1.2.3\nobject=%s\ncommit=%s' "$good_object" "$commit")" ]] || {
+    echo 'error: anchor output does not name the verified object and commit' >&2
+    exit 1
+}
+FUZZMUSTER_EXPECTED_TAG_OBJECT="$good_object" FUZZMUSTER_EXPECTED_COMMIT="$commit" gate > /dev/null
+FUZZMUSTER_EXPECTED_TAG_OBJECT="$good_object" expect_fail 'must both be 40-hex'
+FUZZMUSTER_EXPECTED_TAG_OBJECT="$(printf '%040d' 0)" FUZZMUSTER_EXPECTED_COMMIT="$commit" \
+    expect_fail 'remote tag object differs from the recorded anchor'
+FUZZMUSTER_EXPECTED_TAG_OBJECT="$good_object" FUZZMUSTER_EXPECTED_COMMIT="$(printf '%040d' 0)" \
+    expect_fail 'tagged commit differs from the recorded anchor'
+# A same-commit replacement signed by the approved key still fails the anchor.
+sleep 1
+sign_tag 'Fixture release, re-signed'
+git -C "$src" push -q --force origin refs/tags/v1.2.3
+gate > /dev/null
+FUZZMUSTER_EXPECTED_TAG_OBJECT="$good_object" FUZZMUSTER_EXPECTED_COMMIT="$commit" \
+    expect_fail 'remote tag object differs from the recorded anchor'
 sign_tag 'Fixture release'
 git -C "$src" push -q --force origin refs/tags/v1.2.3
 gate > /dev/null
@@ -157,6 +188,20 @@ git -C "$src" push -q --force origin refs/tags/v1.2.3
 expect_fail 'not the approved primary'
 gpgconf --homedir "$GNUPGHOME" --kill all > /dev/null 2>&1 || true
 export GNUPGHOME="$scratch/gpg"
+git -C "$src" reset -q --hard "$commit"
+sign_tag 'Fixture release'
+git -C "$src" push -q --force origin main refs/tags/v1.2.3
+gate > /dev/null
+
+# A signed tag whose commit carries a workflow that differs from its reviewed
+# digest fails.
+printf '# unreviewed\n' >> "$src/.github/workflows/release.yml"
+git -C "$src" add -A
+git -C "$src" commit -qm 'unreviewed workflow'
+sign_tag 'Fixture release'
+git -C "$src" push -q origin main
+git -C "$src" push -q --force origin refs/tags/v1.2.3
+expect_fail 'release.yml differs from its reviewed digest'
 git -C "$src" reset -q --hard "$commit"
 sign_tag 'Fixture release'
 git -C "$src" push -q --force origin main refs/tags/v1.2.3

@@ -42,6 +42,16 @@ ref_json="$(release_gh api "repos/fulmenhq/fuzzmuster/git/ref/tags/$tag")" || di
 [[ "$(jq -r '.object.type // empty' <<< "$ref_json")" == tag ]] || die 'annotated tag required'
 remote_object="$(jq -r '.object.sha // empty' <<< "$ref_json")"
 [[ "$remote_object" =~ ^[0-9a-f]{40}$ ]] || die 'remote tag object is invalid'
+# When a recorded ceremony anchor exists, the remote object must still equal it
+# before any local ref changes: a replacement tag, even one signed by the
+# approved key at the same commit, must not move the release.
+expected_object="${FUZZMUSTER_EXPECTED_TAG_OBJECT:-}"
+expected_commit="${FUZZMUSTER_EXPECTED_COMMIT:-}"
+if [[ -n "$expected_object" || -n "$expected_commit" ]]; then
+    [[ "$expected_object" =~ ^[0-9a-f]{40}$ && "$expected_commit" =~ ^[0-9a-f]{40}$ ]] ||
+        die 'expected tag object and commit must both be 40-hex'
+    [[ "$remote_object" == "$expected_object" ]] || die 'remote tag object differs from the recorded anchor'
+fi
 # Fetch into a private namespace and verify there; local refs/tags change only
 # after every check passes.
 staging="refs/fuzzmuster-verify/$$.$RANDOM/tags/"
@@ -55,6 +65,7 @@ git fetch --quiet --no-tags origin "+refs/tags/$tag:$staging$tag"
 [[ "$(git rev-parse "$staging$tag")" == "$remote_object" ]] || die 'local tag differs from remote tag object'
 [[ "$(git cat-file -t "$remote_object")" == tag ]] || die 'annotated tag required'
 commit="$(git rev-parse "$staging$tag^{}")"
+[[ -z "$expected_commit" || "$commit" == "$expected_commit" ]] || die 'tagged commit differs from the recorded anchor'
 # The verifier and its helpers run from this trusted operator checkout. The
 # tagged commit is read only as inert git objects (tag object, pin, anchors,
 # tagger identity); no file from the unverified target is ever executed.
@@ -71,3 +82,7 @@ jq -e --arg tag "$tag" --arg commit "$commit" \
 # local tag.
 git update-ref "refs/tags/$tag" "$remote_object"
 echo "[ok] published $tag object $remote_object verified against its committed pin and GitHub"
+# Machine-readable anchor for callers that bind later steps to this result.
+if [[ -n "${FUZZMUSTER_ANCHOR_OUT:-}" ]]; then
+    printf 'tag=%s\nobject=%s\ncommit=%s\n' "$tag" "$remote_object" "$commit" > "$FUZZMUSTER_ANCHOR_OUT"
+fi

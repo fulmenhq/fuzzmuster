@@ -47,7 +47,8 @@ run env SIGN=0 || {
 [[ -s "$repo/dist/release/SHA256SUMS" && ! -e "$repo/dist/release/SHA256SUMS.asc" ]]
 
 mkdir "$scratch/nogpg"
-for tool in bash env sh cat cp mkdir mktemp rm tr chmod ls tar zip python3 shasum sha256sum awk grep sed dirname basename git; do
+# GNU tar runs gzip as a separate program; bsdtar compresses in process.
+for tool in bash env sh cat cp mkdir mktemp rm tr chmod ls tar gzip zip python3 shasum sha256sum awk grep sed dirname basename git; do
     p="$(command -v "$tool" 2> /dev/null)" && ln -s "$p" "$scratch/nogpg/$tool"
 done
 refuse 'SIGN=1 without gpg' 'requires gpg' env PATH="$scratch/nogpg" SIGN=1 FUZZMUSTER_RELEASE_TAG="v$version"

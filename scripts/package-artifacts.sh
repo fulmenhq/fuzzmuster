@@ -12,7 +12,9 @@ set -euo pipefail
 # Notes:
 # - Expects binaries already built in ./bin (use `make build-all` first).
 # - BINARY_NAME can be overridden via env; defaults to "fuzzmuster".
-# - Archives land in dist/release alongside SHA256SUMS (and optional .asc).
+# - Archives land in dist/release alongside SHA256SUMS (and optional .asc);
+#   PACKAGE_OUT_DIR names another directory (the local release build uses one
+#   outside the checkout).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
@@ -20,7 +22,7 @@ cd "${ROOT_DIR}"
 PROJECT="${BINARY_NAME:-fuzzmuster}"
 VERSION="$(tr -d ' \t\r\n' < VERSION)"
 BIN_DIR="bin"
-OUT_DIR="dist/release"
+OUT_DIR="${PACKAGE_OUT_DIR:-dist/release}"
 OUT_DIR_ABS="$(mkdir -p "${OUT_DIR}" && cd "${OUT_DIR}" && pwd)"
 
 mkdir -p "${OUT_DIR}"
@@ -99,40 +101,8 @@ case "${SIGN:-0}" in
         }
         # shellcheck source=scripts/release-tag-common.sh
         source "${ROOT_DIR}/scripts/release-tag-common.sh"
-        trap 'tag_cleanup_homes' EXIT
         tag_version || exit 1
-        tag_key_selector || exit 1
-        tag_prepare_signing_home || exit 1
-        gpg --batch --yes --armor --local-user "${FUZZMUSTER_PGP_KEY_ID}" \
-            --detach-sign -o "${OUT_DIR_ABS}/SHA256SUMS.asc" "${OUT_DIR_ABS}/SHA256SUMS" || {
-            echo "error: signing SHA256SUMS failed" >&2
-            exit 1
-        }
-        # Verify against the committed pin only, in a fresh keyring.
-        tag_fresh_verify_gnupg_home || exit 1
-        gpg --homedir "$TAG_VERIFY_GNUPGHOME" --batch --quiet --import \
-            "${ROOT_DIR}/docs/security/release-signing-keys.asc" 2> /dev/null || {
-            echo "error: committed public pin failed to import" >&2
-            exit 1
-        }
-        status="$(gpg --homedir "$TAG_VERIFY_GNUPGHOME" --batch --status-fd 1 \
-            --verify "${OUT_DIR_ABS}/SHA256SUMS.asc" "${OUT_DIR_ABS}/SHA256SUMS" 2> /dev/null)" || {
-            echo "error: SHA256SUMS.asc does not verify against the committed pin" >&2
-            exit 1
-        }
-        # Exactly one valid signature, made by the committed signing subkey
-        # of the pinned primary key.
-        [[ "$(grep -c '^\[GNUPG:\] VALIDSIG ' <<< "$status")" == 1 ]] || {
-            echo "error: SHA256SUMS.asc must carry exactly one valid signature" >&2
-            exit 1
-        }
-        signer="$(awk '$2=="VALIDSIG" {print $3}' <<< "$status")"
-        primary="$(awk '$2=="VALIDSIG" {print $12}' <<< "$status")"
-        [[ "$signer" == "${FUZZMUSTER_PGP_KEY_ID%!}" && "$primary" == "$FUZZMUSTER_GPG_SIGNING_FINGERPRINT" ]] || {
-            echo "error: SHA256SUMS.asc is not signed by the committed signing subkey of the pinned key" >&2
-            exit 1
-        }
-        tag_discard_verify_home
+        "${ROOT_DIR}/scripts/release-sign-manifest.sh" "${OUT_DIR_ABS}" || exit 1
         # Publish the committed pin itself, after checking it is public-only.
         cp "${ROOT_DIR}/docs/security/release-signing-keys.asc" "${OUT_DIR_ABS}/${PROJECT}-release-signing-key.asc"
         "${ROOT_DIR}/scripts/verify-public-key.sh" "${OUT_DIR_ABS}/${PROJECT}-release-signing-key.asc"

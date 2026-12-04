@@ -3,6 +3,7 @@
 # Release tooling suites run by make release-tooling-test, one per line.
 license-check
 package-artifacts
+release-ceremony
 release-checkout
 release-decernor
 release-gh
@@ -13,10 +14,13 @@ release-guard-tag-version
 release-pin-precursors
 release-preflight
 release-prepare-tag-message
+release-restore-tag-ref
+release-sign-manifest
 release-tag-controls
 release-tag-operator
 release-verify-committed-anchors
 release-verify-published-tag
+release-workflow-pin
 surface-scan
 sync-changelog-links
 verify-pinned-tag

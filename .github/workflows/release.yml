@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Adapted from github.com/3leaps/canonprims .github/workflows/release.yml at defcc88.
+#
+# fuzzmuster read-only release artifacts.
+#
+# On a v* tag: verify the annotated tag against the public pin committed in the
+# tagged commit, and its workflows against their reviewed digests, then build
+# the release archives and SHA256SUMS in the CI Linux image with the Go
+# toolchain CI tests, generate the SBOM, and keep them as workflow artifacts.
+# Both jobs run in that image, so every tool they use is the image's.
+#
+# GitHub's own tag verification is checked by the maintainer
+# (make release-verify-published-tag); this workflow runs no GitHub CLI.
+#
+# This workflow holds no signing, release or registry authority. It is defined
+# by the tagged commit, so a green run is a consistency signal, not release
+# authorization. The maintainer verifies the tag independently, stages these
+# artifacts locally, signs SHA256SUMS, creates the draft and publishes.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  verify:
+    name: Verify the release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The same pinned image and user as build: gpg, git, curl, jq and Python
+    # with PyYAML come from the image, not the runner.
+    container:
+      image: ghcr.io/fulmenhq/goneat-tools-runner-glibc:v0.5.16@sha256:9bd9e41febba7c68ec0e1879fe92afb270a6779e29ea4fdee10fbd24c09e8a10
+      options: --user 1001:1001
+    env:
+      HOME: /github/home
+      GOPATH: /github/home/gopath
+      GOMODCACHE: /github/home/gomodcache
+      GOCACHE: /github/home/gocache
+      PYTHONUTF8: "1"
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
+      object: ${{ steps.identity.outputs.object }}
+      commit: ${{ steps.identity.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install checksum-pinned Decernor
+        run: |
+          set -euo pipefail
+          test "$(id -u):$(id -g)" = "1001:1001"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bin="$(./scripts/install-decernor.sh "$RUNNER_TEMP/decernor")"
+          echo "FUZZMUSTER_DECERNOR_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Restore the annotated tag and verify it against the committed pin
+        id: identity
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FUZZMUSTER_RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ./scripts/release-restore-tag-ref.sh
+          ./scripts/release-guard-tag-version.sh
+          ./scripts/release-verify-committed-anchors.sh
+          ./scripts/verify-pinned-tag.sh
+          object="$(git rev-parse "refs/tags/$FUZZMUSTER_RELEASE_TAG")"
+          commit="$(git rev-parse "refs/tags/$FUZZMUSTER_RELEASE_TAG^{commit}")"
+          {
+            echo "version=$(tr -d '\r\n' < VERSION)"
+            echo "object=$object"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+          printf '{"tag":"%s","object":"%s","commit":"%s"}\n' \
+            "$FUZZMUSTER_RELEASE_TAG" "$object" "$commit" > release-identity.json
+      - name: Upload the release identity
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-identity
+          path: release-identity.json
+          if-no-files-found: error
+          retention-days: 30
+  build:
+    name: Build release archives and SBOM
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The image and user that CI's Linux check uses: it provides the pinned Go
+    # toolchain, goneat and syft. No tool is installed here.
+    container:
+      image: ghcr.io/fulmenhq/goneat-tools-runner-glibc:v0.5.16@sha256:9bd9e41febba7c68ec0e1879fe92afb270a6779e29ea4fdee10fbd24c09e8a10
+      options: --user 1001:1001
+    env:
+      HOME: /github/home
+      GOPATH: /github/home/gopath
+      GOMODCACHE: /github/home/gomodcache
+      GOCACHE: /github/home/gocache
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout the verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
+      - name: Confirm the annotated tag identity
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FUZZMUSTER_RELEASE_TAG: ${{ github.ref_name }}
+          FUZZMUSTER_EXPECTED_TAG_OBJECT: ${{ needs.verify.outputs.object }}
+          EXPECTED_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./scripts/release-restore-tag-ref.sh
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          ./scripts/release-guard-tag-version.sh
+      - name: Verify runner and toolchain
+        run: |
+          set -euo pipefail
+          test "$(id -u):$(id -g)" = "1001:1001"
+          make release-guard-go-toolchain
+          goneat version | grep '^Module: v0\.6\.9$'
+          syft version | head -2
+      - name: Build and package (unsigned)
+        run: |
+          set -euo pipefail
+          make package
+          make dependencies
+          test -z "$(git status --porcelain)"
+          ls -l dist/release sbom
+      - name: Upload the release archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-packages
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom
+          path: sbom/fuzzmuster.cdx.json
+          if-no-files-found: error
+          retention-days: 30

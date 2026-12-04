@@ -403,3 +403,41 @@ func TestGoldenParallelDeadline(t *testing.T) {
 		expected: 3, deadline: "PT2S",
 	}, nil, golden{code: "deadline", entries: []string{"deadline:seed#0"}, exit: 93})
 }
+
+// With the project file kept outside the tree, Root names the tree: the
+// replay builds and reads seeds there and passes. Without Root, the file's
+// own directory holds no package, and nothing passes.
+func TestReplayWithRoot(t *testing.T) {
+	m := module{test: seedsN(3, "\t\t_ = i"), expected: 3}
+	dir := m.write(t, goVersion(t))
+	raw := derive(t, dir)
+	outside := filepath.Join(t.TempDir(), "fuzzmuster.yaml")
+	if err := os.Rename(filepath.Join(dir, "fuzzmuster.yaml"), outside); err != nil {
+		t.Fatal(err)
+	}
+	run := func(root string) (*Result, error) {
+		res, err := Run(Options{
+			PlanRaw: raw, ProjectPath: outside, Root: root, Out: filepath.Join(t.TempDir(), "bundle"), Tool: "fuzzmuster test",
+			buildCache: sharedCache, buildLimit: 5 * time.Minute,
+		})
+		var e *Error
+		if errors.As(err, &e) && e.KeptDir != "" {
+			_ = os.RemoveAll(e.KeptDir)
+		}
+		if res != nil && res.KeptDir != "" {
+			_ = os.RemoveAll(res.KeptDir)
+		}
+		return res, err
+	}
+	res, err := run(dir)
+	if err != nil {
+		t.Fatalf("replay with Root: %v", err)
+	}
+	if len(res.Jobs) != 1 || res.Jobs[0].Outcome != "cases_ran" || res.Report.ExitCode != 0 {
+		t.Fatalf("replay with Root: jobs %+v, exit %d", res.Jobs, res.Report.ExitCode)
+	}
+	res, err = run("")
+	if err == nil && res.Report.ExitCode == 0 {
+		t.Fatal("replay without Root passed with the project file outside the tree")
+	}
+}

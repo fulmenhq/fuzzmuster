@@ -2,6 +2,7 @@ package plan
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -98,6 +99,22 @@ func TestReplayRefusals(t *testing.T) {
 		editProject(t, dir, deadlineReq, reqs)
 		_, err = derive(t, dir, "public", Options{})
 		wantKind(t, err, Invalid, "without a worker_deadline_kill requirement")
+	}
+}
+
+// A starter replay profile lists every gap in one refusal: here the
+// example's public profile, as checked in, before replayable completes it.
+func TestReplayGapsAreListedTogether(t *testing.T) {
+	_, err := derive(t, copyExample(t), "public", Options{})
+	want := "profile public cannot be planned until all of these are fixed:\n" +
+		"  profile public has no toolchain; a plan needs one\n" +
+		"  profile public is a replay profile without a worker_deadline_kill requirement; a replay never runs a target without a deadline\n" +
+		"  profile public is a replay profile, and target parse_record declares no expected_cases; a replay plan needs the reviewed case count\n" +
+		"  profile public is a replay profile, and target parse_stream declares no expected_cases; a replay plan needs the reviewed case count\n" +
+		"  profile public is a replay profile, and target render_record declares no expected_cases; a replay plan needs the reviewed case count"
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Kind != Invalid || err.Error() != want {
+		t.Fatalf("err = %v\nwant %s", err, want)
 	}
 }
 
@@ -296,5 +313,59 @@ func editProjectFresh(t *testing.T, dir, seeds string) {
 	}
 	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A profile with one gap keeps the single refusal it had before gaps were
+// listed together.
+func TestSingleGapMessageIsUnchanged(t *testing.T) {
+	dir := copyExample(t)
+	replayable(t, dir)
+	editProject(t, dir, "    toolchain:\n      rust: nightly-2026-11-01\n"+deadlineReq, deadlineReq)
+	_, err := derive(t, dir, "public", Options{})
+	if want := "profile public has no toolchain; a plan needs one"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
+
+// One refusal lists at most maxGaps gaps, then how many more there are.
+func TestGapListIsCapped(t *testing.T) {
+	p := &project.Project{Profiles: map[string]project.Profile{"public": {Mode: "replay"}}}
+	for i := range 25 {
+		p.Targets = append(p.Targets, project.Target{Name: fmt.Sprintf("t%02d", i), Adapter: "go-native", Path: "p", Entry: "FuzzX"})
+	}
+	_, err := Select(p, "public")
+	if err == nil {
+		t.Fatal("a profile with 27 gaps was accepted")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	// The heading, 20 gaps, and the count of the 7 not listed.
+	if len(lines) != 22 || lines[21] != "  and 7 more" || !strings.Contains(lines[20], "target t17 declares no expected_cases") {
+		t.Fatalf("%d lines:\n%s", len(lines), err)
+	}
+}
+
+// Targets of more than one adapter are reported once, and no toolchain
+// mismatch is reported for a profile that has no single adapter.
+func TestMixedAdaptersReportedOnce(t *testing.T) {
+	p := &project.Project{
+		Targets: []project.Target{
+			{Name: "a", Adapter: "go-native", Path: "p", Entry: "FuzzA"},
+			{Name: "b", Adapter: "cargo-fuzz", Path: "fuzz", Entry: "b"},
+			{Name: "c", Adapter: "go-native", Path: "p", Entry: "FuzzC"},
+			{Name: "d", Adapter: "cargo-fuzz", Path: "fuzz", Entry: "d"},
+		},
+		Profiles: map[string]project.Profile{"m": {Mode: "mutate", Platform: &struct {
+			OS   string `json:"os"`
+			Arch string `json:"arch"`
+		}{"linux", "amd64"}, Toolchain: &struct {
+			Rust      string `json:"rust"`
+			Go        string `json:"go"`
+			Sanitizer string `json:"sanitizer"`
+		}{Go: "go1.26.11"}}},
+	}
+	_, err := Select(p, "m")
+	if want := "profile m mixes the go-native and cargo-fuzz adapters; a plan has one toolchain"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }

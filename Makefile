@@ -16,7 +16,10 @@ VERSION := $(or $(shell tr -d ' \t\r\n' < VERSION 2>/dev/null),dev)
 COMMIT := $(or $(shell git rev-parse --verify -q HEAD 2>/dev/null),unknown)
 # The commit time, not the wall clock, so a rebuild of a commit is identical.
 BUILD_DATE := $(or $(shell git log -1 --format=%cI 2>/dev/null),unknown)
-LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(BUILD_DATE)
+# Whether the tree had changes, as `go build` would stamp it; empty outside a
+# git checkout, so the binary reports it as unknown.
+MODIFIED := $(shell if git rev-parse --verify -q HEAD >/dev/null 2>&1; then if [ -z "$$(git status --porcelain 2>/dev/null)" ]; then echo false; else echo true; fi; fi)
+LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(BUILD_DATE) -X main.modified=$(MODIFIED)
 GO ?= go
 GOBUILD := $(GO) build -trimpath -buildvcs=false -ldflags="$(LDFLAGS)"
 # The first Python 3 with PyYAML (the workflow pin needs it), probed with
@@ -28,7 +31,13 @@ export PYTHON
 # because the goneat-tools-runner image exports CGO_ENABLED=1.
 export CGO_ENABLED := 0
 # Never fetch a toolchain behind the caller's back, and never let a Go
-# workspace (go.work) substitute modules.
+# workspace (go.work) substitute modules. A GOTOOLCHAIN from the
+# environment is overridden, so say so: another toolchain is named with GO=.
+ifeq ($(origin GOTOOLCHAIN),environment)
+ifneq ($(GOTOOLCHAIN),local)
+$(warning GOTOOLCHAIN=$(GOTOOLCHAIN) is ignored: this Makefile builds with GOTOOLCHAIN=local. To build with another Go, pass GO=/path/to/goX.Y.Z/bin/go)
+endif
+endif
 export GOTOOLCHAIN := local
 export GOWORK := off
 

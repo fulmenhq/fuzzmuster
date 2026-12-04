@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/fulmenhq/fuzzmuster/internal/canonjson"
 	"github.com/fulmenhq/fuzzmuster/internal/project"
@@ -36,6 +37,9 @@ func (e *Error) Error() string { return e.Msg }
 func invalid(format string, a ...any) error {
 	return &Error{Invalid, fmt.Sprintf(format, a...)}
 }
+
+// maxGaps bounds the gaps one refusal lists.
+const maxGaps = 20
 
 // maxQuoted bounds a value quoted in a refusal, in bytes.
 const maxQuoted = 200
@@ -73,17 +77,20 @@ func requires(prof project.Profile, control string) bool {
 // Select checks the named profile. v0 plans cover a mutate profile with a
 // platform and a toolchain, and a replay profile with a toolchain whose
 // targets declare expected_cases. A profile's targets share one adapter, and
-// its toolchain names that adapter's toolchain.
+// its toolchain names that adapter's toolchain. Every gap is reported at
+// once, so a starter file can be completed in one pass.
 func Select(p *project.Project, name string) (*Selection, error) {
 	prof, ok := p.Profiles[name]
 	if !ok {
 		return nil, invalid("profile %s is not defined in the project file", quote(name))
 	}
-	switch {
-	case prof.Mode == "mutate" && prof.Platform == nil:
-		return nil, invalid("profile %s has no platform; a mutate plan needs one", name)
-	case prof.Toolchain == nil:
-		return nil, invalid("profile %s has no toolchain; a plan needs one", name)
+	var gaps []string
+	gap := func(format string, a ...any) { gaps = append(gaps, fmt.Sprintf(format, a...)) }
+	if prof.Mode == "mutate" && prof.Platform == nil {
+		gap("profile %s has no platform; a mutate plan needs one", name)
+	}
+	if prof.Toolchain == nil {
+		gap("profile %s has no toolchain; a plan needs one", name)
 	}
 	byName := map[string]project.Target{}
 	for _, t := range p.Targets {
@@ -100,26 +107,39 @@ func Select(p *project.Project, name string) (*Selection, error) {
 	sort.Slice(targets, func(i, j int) bool { return targets[i].Name < targets[j].Name })
 	if prof.Mode == "replay" {
 		if !requires(prof, "worker_deadline_kill") {
-			return nil, invalid("profile %s is a replay profile without a worker_deadline_kill requirement; a replay never runs a target without a deadline", name)
+			gap("profile %s is a replay profile without a worker_deadline_kill requirement; a replay never runs a target without a deadline", name)
 		}
 		for _, t := range targets {
 			if t.ExpectedCases == 0 {
-				return nil, invalid("profile %s is a replay profile, and target %s declares no expected_cases; a replay plan needs the reviewed case count", name, t.Name)
+				gap("profile %s is a replay profile, and target %s declares no expected_cases; a replay plan needs the reviewed case count", name, t.Name)
 			}
 		}
 	}
 	adapter := targets[0].Adapter
+	mixed := false
 	for _, t := range targets[1:] {
 		if t.Adapter != adapter {
-			return nil, invalid("profile %s mixes the %s and %s adapters; a plan has one toolchain", name, adapter, t.Adapter)
+			gap("profile %s mixes the %s and %s adapters; a plan has one toolchain", name, adapter, t.Adapter)
+			mixed = true
+			break
 		}
 	}
-	tc := prof.Toolchain
+	if tc := prof.Toolchain; tc != nil && !mixed {
+		switch {
+		case adapter == "cargo-fuzz" && (tc.Rust == "" || tc.Go != ""):
+			gap("profile %s runs cargo-fuzz targets, so its toolchain must name rust and only rust", name)
+		case adapter == "go-native" && (tc.Go == "" || tc.Rust != ""):
+			gap("profile %s runs go-native targets, so its toolchain must name go and only go", name)
+		}
+	}
 	switch {
-	case adapter == "cargo-fuzz" && (tc.Rust == "" || tc.Go != ""):
-		return nil, invalid("profile %s runs cargo-fuzz targets, so its toolchain must name rust and only rust", name)
-	case adapter == "go-native" && (tc.Go == "" || tc.Rust != ""):
-		return nil, invalid("profile %s runs go-native targets, so its toolchain must name go and only go", name)
+	case len(gaps) == 1:
+		return nil, invalid("%s", gaps[0])
+	case len(gaps) > 1:
+		if len(gaps) > maxGaps {
+			gaps = append(gaps[:maxGaps], fmt.Sprintf("and %d more", len(gaps)-maxGaps))
+		}
+		return nil, invalid("profile %s cannot be planned until all of these are fixed:\n  %s", name, strings.Join(gaps, "\n  "))
 	}
 	return &Selection{project: p, name: name, profile: prof, targets: targets, adapter: adapter}, nil
 }

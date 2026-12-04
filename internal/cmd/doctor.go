@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -26,7 +25,7 @@ import (
 // targets need are on PATH. Nothing is run and host controls are not
 // checked; the report says so rather than implying a host is ready to fuzz.
 func newDoctorCmd(identity *appidentity.Identity) *cobra.Command {
-	var projectPath, profile, format string
+	var projectPath, root, profile, format string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check this installation, the project file and the toolchains it needs",
@@ -39,6 +38,8 @@ show that a run would be contained or its limits enforced.
 The seeds of every declared target are checked with the rules and limits
 plan applies. A plan checks only its profile's targets, so the per-plan
 limits are applied to each mutate profile's seeds, not to all at once.
+
+` + rootLong + `
 
 Every check runs and is reported as ok, warn, fail or not_checked. A warn
 never changes the exit code. A missing toolchain is a warn unless --profile
@@ -53,7 +54,7 @@ Exit codes, from the first failing check in report order:
   20  the operator configuration cannot be loaded
   21  a toolchain the --profile needs is not on PATH
   51  the --project file does not exist
-  52  a declared seed directory or seed source does not exist
+  52  --root, a declared seed directory or a seed source does not exist
   60  the project file, a seed or a profile is invalid
   64  usage error`,
 		Args: noArgs,
@@ -67,7 +68,11 @@ Exit codes, from the first failing check in report order:
 			if cmd.Flags().Changed("profile") && profile == "" {
 				return &UsageError{errors.New("--profile must not be empty")}
 			}
-			r := diagnose(identity, projectPath, cmd.Flags().Changed("project"), profile)
+			dir, rootGiven, rootErr := projectRoot(cmd, root, projectPath)
+			if rootErr != nil {
+				return rootErr
+			}
+			r := diagnose(identity, projectPath, cmd.Flags().Changed("project"), profile, dir, rootGiven)
 			out := cmd.OutOrStdout()
 			var err error
 			if format == "json" {
@@ -88,13 +93,14 @@ Exit codes, from the first failing check in report order:
 	}
 	f := cmd.Flags()
 	f.StringVar(&projectPath, "project", "fuzzmuster.yaml", "the project file to check; when the default is absent, project checks are not run")
+	f.StringVar(&root, "root", "", rootFlagHelp)
 	f.StringVar(&profile, "profile", "", "a profile whose toolchains must be on PATH")
 	f.StringVar(&format, "format", "text", "output format: text or json")
 	return cmd
 }
 
 // diagnose runs every check, in report order.
-func diagnose(identity *appidentity.Identity, projectPath string, explicit bool, profileName string) *doctor.Report {
+func diagnose(identity *appidentity.Identity, projectPath string, explicit bool, profileName, rootDir string, rootGiven bool) *doctor.Report {
 	r := &doctor.Report{V: 0, Checks: []doctor.Check{}}
 
 	if identity.BinaryName == "" || identity.Vendor == "" {
@@ -117,7 +123,7 @@ func diagnose(identity *appidentity.Identity, projectPath string, explicit bool,
 	}
 
 	p := loadProject(r, projectPath, explicit)
-	checkSeeds(r, p, projectPath)
+	checkSeeds(r, p, rootDir, rootGiven)
 	prof := checkProfiles(r, p, profileName)
 	checkTools(r, p, prof)
 	r.Add(doctor.Skipped(doctor.HostControls, "host controls are not checked in this build; the checks above are preflight evidence, not containment"))
@@ -154,12 +160,11 @@ func loadProject(r *doctor.Report, path string, explicit bool) *project.Project 
 // own walk and limits, so doctor and plan refuse the same seeds. A plan
 // checks only its profile's targets; the per-plan limits are applied to each
 // mutate profile's seeds, not to every target's at once.
-func checkSeeds(r *doctor.Report, p *project.Project, path string) {
+func checkSeeds(r *doctor.Report, p *project.Project, dir string, rootGiven bool) {
 	if p == nil {
 		r.Add(doctor.Skipped(doctor.Seeds, "no project file was loaded"))
 		return
 	}
-	dir := filepath.Dir(path)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		r.Add(doctor.Failed(doctor.Seeds, foundry.ExitDataInvalid, "project directory %s: %s", quoted(dir), reason(err)))
@@ -168,7 +173,7 @@ func checkSeeds(r *doctor.Report, p *project.Project, path string) {
 	defer func() { _ = root.Close() }()
 	c, err := plan.CheckSeeds(p, root)
 	if err != nil {
-		pe := planError(err)
+		pe := withRootHint(planError(err), dir, rootGiven, p)
 		code := foundry.ExitDataInvalid
 		var ie *InputError
 		if errors.As(pe, &ie) {

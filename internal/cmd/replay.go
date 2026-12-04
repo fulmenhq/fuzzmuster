@@ -57,7 +57,7 @@ func refusalCode(k replay.Kind) int {
 }
 
 func newReplayCmd() *cobra.Command {
-	var planPath, out, projectPath, format string
+	var planPath, out, projectPath, root, format string
 	cmd := &cobra.Command{
 		Use:   "replay --plan <plan.json> --out <bundle-dir>",
 		Short: "Replay a plan's reviewed seeds and write a result bundle",
@@ -123,6 +123,10 @@ host or toolchain does not match the plan; %d a build failed; %d usage.`,
 			if _, err := os.Stat(projectPath); errors.Is(err, fs.ErrNotExist) {
 				return &InputError{foundry.ExitFileNotFound, fmt.Errorf("project file %s: %s", quoted(projectPath), reason(err))}
 			}
+			rootDir, _, err := projectRoot(cmd, root, projectPath)
+			if err != nil {
+				return err
+			}
 
 			// The first signal interrupts the replay; a second exits at once.
 			// finish stops listening and returns the first signal's code, or
@@ -161,7 +165,7 @@ host or toolchain does not match the plan; %d a build failed; %d usage.`,
 
 			stderr := cmd.ErrOrStderr()
 			res, err := replay.Run(replay.Options{
-				PlanRaw: planRaw, ProjectPath: projectPath, Out: out, Interrupt: interrupt,
+				PlanRaw: planRaw, ProjectPath: projectPath, Root: rootDir, Out: out, Interrupt: interrupt,
 				Tool: "fuzzmuster " + info.Version,
 			})
 			if errors.Is(err, replay.ErrInterrupted) {
@@ -207,6 +211,7 @@ host or toolchain does not match the plan; %d a build failed; %d usage.`,
 	f.StringVar(&planPath, "plan", "", "the trusted replay plan (required)")
 	f.StringVar(&out, "out", "", "the bundle directory to create; an existing one is refused (required)")
 	f.StringVar(&projectPath, "project", "fuzzmuster.yaml", "the project file the plan pins")
+	f.StringVar(&root, "root", "", rootFlagHelp)
 	f.StringVar(&format, "format", "text", "output format: text or json")
 	return cmd
 }

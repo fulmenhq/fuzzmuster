@@ -2,6 +2,7 @@ package buildinfo
 
 import (
 	"runtime/debug"
+	"strconv"
 	"testing"
 )
 
@@ -69,5 +70,33 @@ func TestLinkedValuesWin(t *testing.T) {
 	info := resolve(Linked{Version: "0.1.0", Commit: "linked", BuildDate: "linked-date"}, bi, "linux", "amd64")
 	if info.Version != "0.1.0" || info.Commit != "linked" || info.BuildDate != "linked-date" {
 		t.Fatalf("got %+v", info)
+	}
+}
+
+// The Makefile links the modified state, as builds with -buildvcs=false
+// record no VCS stamp. Only true and false are taken; anything else leaves
+// the stamp, or unknown.
+func TestLinkedModified(t *testing.T) {
+	stamped := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.modified", Value: "true"}}}
+	for _, tc := range []struct {
+		linked string
+		bi     *debug.BuildInfo
+		want   string
+	}{
+		{"false", nil, "false"},
+		{"true", nil, "true"},
+		{"false", stamped, "false"},
+		{"", nil, "unknown"},
+		{"", stamped, "true"},
+		{"yes", nil, "unknown"},
+	} {
+		info := resolve(Linked{Modified: tc.linked}, tc.bi, "linux", "amd64")
+		got := "unknown"
+		if info.VCSModified != nil {
+			got = strconv.FormatBool(*info.VCSModified)
+		}
+		if got != tc.want {
+			t.Errorf("linked %q, stamp %v: %s, want %s", tc.linked, tc.bi != nil, got, tc.want)
+		}
 	}
 }

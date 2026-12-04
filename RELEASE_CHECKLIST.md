@@ -223,7 +223,9 @@ It requires the same recorded anchor and an empty `dist/release`, builds with
 changes, checks the archives against the `SHA256SUMS` that packaged them and
 then discards it. The Makefile sets `GOTOOLCHAIN=local`, so when `go` on
 `PATH` is another version, name the pinned one:
-`make release-stage-local-build GO=/path/to/goX.Y.Z/bin/go`. Every later step,
+`make release-stage-local-build GO=/path/to/goX.Y.Z/bin/go`. A `GOTOOLCHAIN`
+in the environment does not change the toolchain (the Makefile warns that it is
+ignored); only `GO=` does. Every later step,
 signing and publication included, is the same. `make package-sign` still
 packages and signs locally but is not a publish path.
 

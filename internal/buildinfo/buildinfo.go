@@ -14,6 +14,7 @@ type Linked struct {
 	Version   string
 	Commit    string
 	BuildDate string
+	Modified  string // "true" or "false": whether the tree had changes
 }
 
 // Module is one module compiled into the binary.
@@ -98,6 +99,10 @@ func resolve(linked Linked, bi *debug.BuildInfo, goos, goarch string) Info {
 	}
 	if linked.BuildDate != "" {
 		info.BuildDate = linked.BuildDate
+	}
+	if linked.Modified == "true" || linked.Modified == "false" {
+		b := linked.Modified == "true"
+		info.VCSModified = &b
 	}
 	if info.Modules == nil {
 		info.Modules = []Module{}

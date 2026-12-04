@@ -3,6 +3,7 @@
 # Release tooling suites run by make release-tooling-test, one per line.
 license-check
 package-artifacts
+release-checkout
 release-decernor
 release-gh
 release-github-preflight

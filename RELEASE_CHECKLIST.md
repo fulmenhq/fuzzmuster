@@ -71,8 +71,8 @@ GitHub release by the maintainer.
 
 ### Git Hygiene
 
-- [ ] Release preparation merged to `main`; local checkout is on `main` and
-      matches `origin/main`
+- [ ] Release preparation merged to `main`; local checkout is on `main`,
+      fast-forwarded to `origin/main`: `make release-sync-main`
 - [ ] `git status` clean
 - [ ] Every commit carries the attribution trailers
 
@@ -132,6 +132,8 @@ empty value, so `unset RELEASE_TAG` first.
 - [ ] Remote tag-protection ruleset and immutable-releases setting:
       `make release-github-preflight` (needs a GitHub token with repository
       admin access, which can read the ruleset's bypass list)
+- [ ] Update the checkout to the merged `main` commit: `make release-sync-main`
+      (refuses a dirty tree, another branch or a diverged `main`)
 - [ ] Pre-tag gate on the merged `main` commit (committed anchor verification,
       `make surface-scan-release`, changelog and compare links, GitHub
       preflight, content-check, dates check, clean-clone test outside the home
@@ -150,14 +152,23 @@ empty value, so `unset RELEASE_TAG` first.
       remote object, GitHub `valid`): `make release-push-tag`. The push reports
       the tag ruleset but does not enforce it; `make release-preflight` does,
       so rerun it if anything changed since.
-- [ ] Re-verify the published tag from a clean checkout:
-      `make release-verify-published-tag` (and
-      `make release-verify-remote-tag` to compare local and remote objects)
+- [ ] Compare the local and remote tag objects: `make release-verify-remote-tag`
+- [ ] Detach this checkout at the tag: `make release-detach`. It re-verifies
+      the published tag (`make release-verify-published-tag`, which installs
+      the verified object as the local tag), checks that the tag's commit is on
+      `origin/main`, records the current branch, and checks out the tag's
+      commit detached. It refuses a dirty tree.
 
 ### Artifacts (maintainer machine)
 
-Build from a clean checkout of the verified tag, so the binaries carry the
-tagged version and commit.
+Run these from the detached tag left by `make release-detach`, so the
+binaries carry the tagged version and commit. `make package-sign` refuses to
+start unless HEAD is the clean, detached commit of `FUZZMUSTER_RELEASE_TAG`
+(`make release-guard-detached`) and the go command is the toolchain CI tests,
+the `GO_TOOLCHAIN` pinned in `.github/workflows/ci.yml`
+(`make release-guard-go-toolchain`). The Makefile sets `GOTOOLCHAIN=local`, so
+when `go` on `PATH` is another version, name the pinned one:
+`make package-sign GO=/path/to/goX.Y.Z/bin/go`.
 
 - [ ] Build, package and sign: `make package-sign` with the same
       `FUZZMUSTER_RELEASE_TAG`, `FUZZMUSTER_GPG_HOMEDIR`,
@@ -181,6 +192,8 @@ tagged version and commit.
       `SHA256SUMS.asc`, the public key and the SBOM
 - [ ] Publish the release only when every asset is attached: immutable
       releases forbid changing assets after publication
+- [ ] Return to the branch `make release-detach` recorded (`main` if none):
+      `make release-reattach`, then `make release-sync-main`
 
 ### Public Pin Maintenance
 

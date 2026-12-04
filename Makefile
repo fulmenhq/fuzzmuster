@@ -68,6 +68,7 @@ REQUIRE_GONEAT = @if [ -z "$(GONEAT_BIN)" ]; then echo "error: goneat not found;
 .PHONY: release-github-preflight release-preflight release-guard-tag-name release-guard-tag-version release-guard-release-surfaces sync-changelog-links release-prepare-tag-message release-tag
 .PHONY: fixtures-check fixtures-build third-party-check
 .PHONY: release-push-tag release-verify-tag release-verify-published-tag release-verify-remote-tag release-export-pin release-validate-pin release-insert-anchors release-anchors-check
+.PHONY: release-sync-main release-detach release-guard-detached release-guard-go-toolchain release-reattach
 
 all: check
 
@@ -205,7 +206,8 @@ build-all: verify-embedded-identity ## Build every release platform into bin/ wi
 package: build-all ## Package release archives and SHA256SUMS into dist/release (no signing)
 	@BINARY_NAME=$(BINARY_NAME) scripts/package-artifacts.sh
 
-package-sign: build-all ## Package and sign SHA256SUMS with the committed pin (maintainer; fails closed)
+package-sign: release-guard-detached release-guard-go-toolchain ## Package and sign SHA256SUMS from the detached release tag (maintainer; fails closed)
+	@$(MAKE) --no-print-directory build-all
 	@SIGN=1 BINARY_NAME=$(BINARY_NAME) scripts/package-artifacts.sh
 
 verify-release-key: ## Check the published key file is one public key block with no secret material
@@ -263,8 +265,9 @@ surface-scan-release: content-check ## Public-surface scan of the tree and all h
 # --- Release -----------------------------------------------------------------
 #
 # Signed-tag ceremony, maintainer machine only; see RELEASE_CHECKLIST.md.
-# release-preflight -> release-prepare-tag-message -> release-tag (local,
-# signed, verified) -> release-push-tag -> release-verify-published-tag.
+# release-sync-main -> release-preflight -> release-prepare-tag-message ->
+# release-tag (local, signed, verified) -> release-push-tag -> release-detach
+# (verifies the published tag) -> package-sign ... -> release-reattach.
 # Inputs come from the environment: FUZZMUSTER_RELEASE_TAG,
 # FUZZMUSTER_TAG_MESSAGE_DIR, FUZZMUSTER_TAGGER_NAME, FUZZMUSTER_TAGGER_EMAIL,
 # FUZZMUSTER_GPG_SIGNING_FINGERPRINT, FUZZMUSTER_PGP_KEY_ID (<subkey>!),
@@ -275,6 +278,9 @@ release-tooling-test: ## Release and surface tooling suites (throwaway keys; nee
 
 release-github-preflight: ## Check the remote tag ruleset and immutable releases (read-only)
 	@scripts/release-github-preflight.sh
+
+release-sync-main: ## Fast-forward main to origin/main before the pre-tag gate
+	@scripts/release-checkout.sh sync-main
 
 release-preflight: ## Pre-tag gate: clean synced main, changelog, pin, surface scan, check
 	@scripts/release-verify-committed-anchors.sh
@@ -314,6 +320,21 @@ release-verify-published-tag: release-guard-tag-name ## Verify the published tag
 
 release-verify-remote-tag: ## Compare the local and remote tag objects and GitHub verification
 	@scripts/release-verify-remote-tag.sh
+
+# The artifact steps run from the tag's commit, detached, in this checkout.
+# release-detach verifies the published tag first (installing it as the local
+# tag) and records the branch that release-reattach returns to.
+release-detach: release-verify-published-tag ## Check out the verified release tag's commit, detached
+	@scripts/release-checkout.sh detach
+
+release-guard-detached: ## HEAD is the clean, detached commit of FUZZMUSTER_RELEASE_TAG
+	@scripts/release-checkout.sh guard-detached
+
+release-guard-go-toolchain: ## $(GO) is the Go toolchain CI tests (GO_TOOLCHAIN in ci.yml)
+	@GO="$(GO)" scripts/release-guard-go-toolchain.sh
+
+release-reattach: ## Return from the detached release tag to the branch release-detach left
+	@scripts/release-checkout.sh reattach
 
 release-export-pin: ## Maintainer-only: export the approved public key when no pin exists
 	@scripts/release-export-pin.sh

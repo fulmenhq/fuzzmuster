@@ -6,6 +6,21 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Release targets that run the post-tag steps in the maintainer's checkout:
+  `make release-sync-main` fast-forwards `main` to `origin/main` before the
+  pre-tag gate, `make release-detach` verifies the published tag and checks
+  out its commit detached, and `make release-reattach` returns to the branch
+  it left.
+
+### Changed
+
+- `make package-sign` runs only from the clean, detached commit of
+  `FUZZMUSTER_RELEASE_TAG`, and only with the Go toolchain CI tests, the
+  `GO_TOOLCHAIN` in `.github/workflows/ci.yml`
+  (`make release-guard-go-toolchain`).
+
 ## [0.1.0] - 2026-12-03
 
 First release.

@@ -5,7 +5,7 @@ code. Read local guidance when present; it lives outside the working tree.
 
 ## Current phase
 
-Experimental, no release. Implemented: `version` (`--extended`,
+Experimental; the first release is 0.1.0. Implemented: `version` (`--extended`,
 `--format json`), `envinfo`, `init` (starter project file from discovered
 targets), `doctor` (installation, project file, seeds, profiles and
 toolchains on `PATH`; no host controls), `plan` (mutate and replay profiles),

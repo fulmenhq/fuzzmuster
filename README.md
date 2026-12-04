@@ -3,28 +3,32 @@
 Plan, run and verify fuzz campaigns over the native fuzzing engines your
 project already uses.
 
-**Lifecycle phase**: `experimental` · no release yet
+**Lifecycle phase**: `experimental` · latest release `v0.1.0`
 
 ## Status
 
-This repository is at an early step. The binary builds and implements seven
-commands: `version` (with `--extended` and `--format json`), `envinfo`,
-`init`, `doctor`, `plan`, `replay` and `verify`. `init` writes a starter
-project file listing the fuzz targets it finds. `doctor` checks the
-installation, the project file, its seeds and profiles, and whether the
-toolchains its targets need are on `PATH`; it runs no tool and does not yet
-check host controls. `plan` derives a plan from a mutate or replay profile
-and a revision you name, for example `--revision "$(git rev-parse HEAD)"`.
-`replay` runs a replay plan for Go fuzz targets: it builds each target's
-test binary, runs every reviewed seed once under the plan's deadline in a
-private directory, and writes a result bundle (Linux and macOS only).
-`verify` checks a result bundle against a trusted plan, including whether a
-replay ran every reviewed case. The other commands in "What we are building"
-are not implemented yet. The draft formats for the project file, plan and
-result are in [docs/design/records-v0.md](docs/design/records-v0.md), with
-schemas, a synthetic example project and hand-checked fixtures; the replay
-runner is described in
-[docs/design/replay-runner.md](docs/design/replay-runner.md).
+Experimental. v0.1.0 replays the reviewed seeds of Go fuzz targets and
+verifies the result offline; mutation runs are not implemented yet. The
+commands that exist:
+
+- `init` writes a starter project file listing the fuzz targets it finds.
+- `doctor` checks the installation, the project file, its seeds and
+  profiles, and whether the toolchains its targets need are on `PATH`. It
+  runs no tool and does not check host controls.
+- `plan` derives a plan from a mutate or replay profile and a revision you
+  name, for example `--revision "$(git rev-parse HEAD)"`.
+- `replay` runs a replay plan for Go fuzz targets (Linux and macOS only). It
+  builds each target's test binary, runs every reviewed seed once under the
+  plan's deadline against a read-only copy of the seeds, and writes a result
+  bundle.
+- `verify` checks a result bundle against a trusted plan, including whether
+  a replay ran every reviewed case.
+- `version` (with `--extended` and `--format json`) and `envinfo`.
+
+The formats for the project file, plan and result are drafts, in
+[docs/design/records-v0.md](docs/design/records-v0.md), with schemas, a
+synthetic example project and hand-checked fixtures. The replay runner is
+described in [docs/design/replay-runner.md](docs/design/replay-runner.md).
 
 ## Why
 
@@ -42,14 +46,14 @@ other checks. It drives the engines; it does not contain or replace one.
 
 ## What we are building
 
-| Command (planned)   | What it gives a maintainer                                                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `fuzzmuster init`   | A small, reviewable project file listing the discovered fuzz targets. Discovery suggests; the checked-in file decides.             |
-| `fuzzmuster doctor` | The installed engines and toolchains, the controls this host can enforce, and a remedy for each missing requirement.               |
-| `fuzzmuster plan`   | The exact targets, pins, required limits and budget before anything runs.                                                          |
-| `fuzzmuster run`    | A bounded run that records the limits it actually enforced, or refuses to run when the host cannot enforce what the plan requires. |
-| `fuzzmuster replay` | Deterministic replay of reviewed inputs with no mutation, safe on a contributor machine and in public CI.                          |
-| `fuzzmuster verify` | An offline check of a saved result against a plan you trust: is it intact, is it complete, and what was observed.                  |
+| Command             | In v0.1.0                           | What it gives a maintainer                                                                                                         |
+| ------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `fuzzmuster init`   | Yes                                 | A small, reviewable project file listing the discovered fuzz targets. Discovery suggests; the checked-in file decides.             |
+| `fuzzmuster doctor` | Yes, without host controls          | The installed engines and toolchains, the controls this host can enforce, and a remedy for each missing requirement.               |
+| `fuzzmuster plan`   | Yes                                 | The exact targets, pins, required limits and budget before anything runs.                                                          |
+| `fuzzmuster run`    | Not yet                             | A bounded run that records the limits it actually enforced, or refuses to run when the host cannot enforce what the plan requires. |
+| `fuzzmuster replay` | Go fuzz targets, on Linux and macOS | Deterministic replay of reviewed inputs with no mutation, safe on a contributor machine and in public CI.                          |
+| `fuzzmuster verify` | Yes                                 | An offline check of a saved result against a plan you trust: is it intact, is it complete, and what was observed.                  |
 
 Design rules that hold from the first release:
 
@@ -63,6 +67,39 @@ Design rules that hold from the first release:
 - The shipped binary is pure Go, built with cgo off, with
   permissively licensed dependencies listed in
   [config/dependencies.txt](config/dependencies.txt).
+
+## Install
+
+```sh
+go install github.com/fulmenhq/fuzzmuster/cmd/fuzzmuster@v0.1.0
+```
+
+`go install` builds from source fetched through the Go module proxy and
+checked against the Go checksum database; the release signature covers the
+tag and the archives, not that build.
+
+Or download an archive for your platform from the
+[v0.1.0 release](https://github.com/fulmenhq/fuzzmuster/releases/tag/v0.1.0).
+Before you use an archive, check it against `SHA256SUMS` and that file's
+signature; see [docs/security/README.md](docs/security/README.md).
+
+## Replay reviewed seeds
+
+For a Go project:
+
+```sh
+fuzzmuster init        # writes fuzzmuster.yaml; review it
+# Give each target its reviewed seeds and expected_cases, and the replay
+# profile a Go toolchain and a deadline (worker_deadline_kill).
+# examples/toygo/fuzzmuster.yaml is a complete example.
+fuzzmuster doctor --profile public
+fuzzmuster plan --profile public --revision "$(git rev-parse HEAD)" --out plan.json
+fuzzmuster replay --plan plan.json --out bundle
+fuzzmuster verify bundle --plan plan.json
+```
+
+`replay` exits 0 only when every expected case ran and none failed. `verify`
+checks the same bundle again later, offline, against the plan you trust.
 
 ## Build
 
@@ -84,9 +121,26 @@ Codes follow the Fulmen exit-code catalog. Every command: `0` success, `1`
 failure, `20` invalid configuration, `64` usage error (unknown command or
 flag, bad flag value, unexpected argument).
 
+`init` returns `52` when the directory does not exist, `54` when the file
+exists or cannot be written, and `60` when no target is found or one cannot
+be written as found.
+
+`doctor` reports the first failing check: `1` the app identity is
+incomplete, `20` the operator configuration cannot be loaded, `21` a
+toolchain the `--profile` needs is not on `PATH`, `51` the project file does
+not exist, `52` a seed directory or source does not exist, `60` the project
+file, a seed or a profile is invalid.
+
 `plan` returns `51` when the project file does not exist, `52` when a seed
 directory does not exist, `60` when the project, profile or seeds cannot
 produce a plan, and `54` when an output file exists or cannot be written.
+
+`replay` returns `verify`'s code for the bundle it wrote (`0`, `91` or
+`93`), or `130`/`143` after SIGINT/SIGTERM. It refuses, writing nothing,
+with `51` (plan or project file missing), `60` (plan or project cannot be
+replayed), `54` (`--out` exists or cannot be written), `21` (no `go`
+command), `24` (host or toolchain does not match the plan, or Windows) or
+`92` (a build failed).
 
 `verify` reports the first fact that is not clean, in this order: `63` the
 bundle is invalid, `91` an attempt reported a finding, `93` the bundle is

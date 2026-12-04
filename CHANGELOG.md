@@ -6,6 +6,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
+First release.
+
 ### Added
 
 - `init [dir]`: writes a starter `fuzzmuster.yaml` listing the fuzz targets
@@ -22,13 +26,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--profile` that needs it. Host controls are reported as not checked. The
   report goes to stdout (`--format json`,
   `schemas/fuzzmuster/v0/doctor-report.schema.json`).
-- `plan --profile <name> --revision <commit> --out <plan.json>`: derives a
+- `plan --profile NAME --revision COMMIT --out PLAN`: derives a
   plan from a mutate or replay profile of the project file, the selected
   targets' seeds and the caller's revision, and prints its digest
   (`--format json`, `schemas/fuzzmuster/v0/plan-output.schema.json`).
   Output files are never replaced. `--budget`, `--adapter-version` and
   `--seed-manifests` are optional.
-- `replay --plan <plan.json> --out <bundle-dir>`: runs a go-native replay
+- `replay --plan PLAN --out BUNDLE_DIR`: runs a go-native replay
   plan. Each target's package is built once with `go test -c -trimpath` in a
   private environment (no caller `GOFLAGS`, credentials or `go env` file,
   no version control downloads, Go telemetry off, an explicit module mode,
@@ -42,7 +46,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `schemas/fuzzmuster/v0/replay-output.schema.json`). Linux and macOS only.
 - `plan` refuses a replay profile that does not require
   `worker_deadline_kill`.
-- `verify <bundle-dir> --plan <plan.json>`: checks a result bundle against a
+- `verify BUNDLE_DIR --plan PLAN`: checks a result bundle against a
   trusted plan and reports validity, completeness and observations
   separately (`--format json`, `schemas/fuzzmuster/v0/verify-report.schema.json`),
   with exit codes 0, 91, 93 and 63. It reads only local files, admits only
@@ -59,7 +63,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `examples/toygo`, carries the replay fixtures.
 - The runtime schemas are embedded from `schemas/`; validation never reads
   the working directory or the network.
-- An attempt record now requires `worker_claims.subject_binary`.
+- An attempt record requires `worker_claims.subject_binary`.
 - Draft v0 formats for the project file, plan and result bundle
   (`docs/design/records-v0.md`), with JSON schemas, a synthetic example
   project (`examples/toyparse`) and fixtures with hand-written expected
@@ -73,7 +77,6 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   signing pin; whole-file public-key validation; an import-parsing cgo check
   and a refusal of `replace` directives in the dependency gate; the release
   tag is always an explicit input.
-
 - Go module and `fuzzmuster` binary on the Fulmen microtool structure.
 - `version` with `--extended` and `--format json`
   (`schemas/fuzzmuster/v0/version.schema.json`), `envinfo`, and `doctor`.
@@ -85,5 +88,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   public signing pin (`RELEASE_CHECKLIST.md`), licence-file check, and a
   public-surface scan of the tree, commit messages, PR text and branch name
   (`make surface-scan`, baseline scan in CI).
+- The release signing pin (`docs/security/release-signing-keys.asc`) and its
+  fingerprint anchors (`keys/`), with the signing subkey and tagger identity
+  under `config/release/`.
 
-[Unreleased]: https://github.com/fulmenhq/fuzzmuster/commits/main
+[Unreleased]: https://github.com/fulmenhq/fuzzmuster/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/fulmenhq/fuzzmuster/releases/tag/v0.1.0

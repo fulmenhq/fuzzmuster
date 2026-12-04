@@ -56,6 +56,10 @@ committed() {
     git cat-file blob "$target:$path" > "$out"
     [[ -s "$out" ]] || die "committed $path is empty"
 }
+# Every workflow that can publish matches its reviewed digest, both read from
+# the tagged commit (never the working tree). release-workflow-pin.py prints
+# the exact cause on stderr.
+"${PYTHON:-python3}" -P -B -E "$(dirname "$0")/release-workflow-pin.py" verify-commit "$target" > /dev/null || exit 1
 pin="$keyring/release-signing-keys.asc"
 anchors="$keyring/expected-fingerprints.txt"
 anchors_ndjson="$keyring/expected-fingerprints.ndjson"

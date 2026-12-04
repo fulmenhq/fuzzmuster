@@ -13,6 +13,23 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pre-tag gate, `make release-detach` verifies the published tag and checks
   out its commit detached, and `make release-reattach` returns to the branch
   it left.
+- A release workflow that builds the release archives and SBOM from a pushed
+  tag, without signing keys, and maintainer targets that turn that build into
+  a signed, immutable GitHub release: `make release-record-anchor`,
+  `release-download`, `release-stage-public`, `release-checksums`,
+  `release-sign`, `release-verify`, `release-create-draft`, `release-publish`,
+  `release-stage-published` and `release-clean`. The release adds the SBOM,
+  release notes and fingerprint anchors to the signed `SHA256SUMS`.
+  When the workflow cannot build, `make release-stage-local-build` stages a
+  local build in place of `release-download`, bound to the same anchor.
+- `make release-verify-published-tag` can check the published tag against a
+  recorded tag object and commit.
+- A reviewed digest pin for every workflow and local action
+  (`config/release/release-workflow.sha256`, `make workflow-pin`, run by
+  `make check`), also checked in the tagged commit by tag verification.
+  Pinned workflows must be read-only, use only full-SHA or local actions and
+  digest-pinned images, reference no secrets, and run no GitHub CLI or release
+  upload; the release workflow runs only on a pushed tag.
 
 ### Changed
 
@@ -20,6 +37,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `FUZZMUSTER_RELEASE_TAG`, and only with the Go toolchain CI tests, the
   `GO_TOOLCHAIN` in `.github/workflows/ci.yml`
   (`make release-guard-go-toolchain`).
+- `make package-sign` is no longer the documented publish path; the local
+  fallback is `make release-stage-local-build`.
 
 ## [0.1.0] - 2026-12-03
 

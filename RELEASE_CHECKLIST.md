@@ -99,6 +99,7 @@ Set in the shell, never in the repository:
 | `FUZZMUSTER_GPG_SIGNING_FINGERPRINT` | Approved primary fingerprint (40 uppercase hex)                                          |
 | `FUZZMUSTER_PGP_KEY_ID`              | Signing subkey selector `<subkey>!` matching `config/release/signing-subkey.txt`         |
 | `FUZZMUSTER_GPG_HOMEDIR`             | Dedicated `0700` GnuPG home outside the repository; never the default GnuPG home         |
+| `FUZZMUSTER_RELEASE_ANCHOR_FILE`     | Absolute ceremony anchor path outside the repository, written once per release           |
 | `LIMENSAFE_CATALOG_PATH`             | Public-surface catalog file outside the repository; required by `make release-preflight` |
 
 The catalog must have `catalog_id: fuzzmuster-release` and exactly one
@@ -107,15 +108,18 @@ the scan refuses to trust a catalog that does not block its own canary.
 
 Optional inputs (unset means the default shown):
 
-| Variable                           | Default       | Purpose and constraints                                                                                                                                                                                 |
-| ---------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FUZZMUSTER_APPROVED_ENV_LOADER`   | unset         | Maintainer shell file sourced by the tag targets before their guards run. When set it must be an absolute, readable regular file (not a symlink) outside the repository, and it must exit successfully. |
-| `FUZZMUSTER_REQUIRE_TAG`           | `0`           | `1` makes the tag version guard also require a clean detached checkout of the pushed tag, matching remote and `origin/main` (needs `GH_TOKEN`).                                                         |
-| `FUZZMUSTER_LIMENSAFE_BIN`         | `limensafe`   | Absolute path to the public-surface scanner when it is not on `PATH`.                                                                                                                                   |
-| `FUZZMUSTER_SURFACE_SCOPE`         | `pr`          | `release` scans every commit message in history; the pull-request and release targets set it themselves.                                                                                                |
-| `FUZZMUSTER_SURFACE_BASE`          | `origin/main` | Base commit for the pull-request commit-message scan.                                                                                                                                                   |
-| `FUZZMUSTER_SURFACE_PR_TEXT`       | unset         | Non-empty file holding the pull-request title and body to scan.                                                                                                                                         |
-| `FUZZMUSTER_SURFACE_SCAN_REQUIRED` | `0`           | `1` fails instead of skipping when `LIMENSAFE_CATALOG_PATH` is unset; `make pr-final` and the release targets set it themselves.                                                                        |
+| Variable                           | Default           | Purpose and constraints                                                                                                                                                                                 |
+| ---------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FUZZMUSTER_APPROVED_ENV_LOADER`   | unset             | Maintainer shell file sourced by the tag targets before their guards run. When set it must be an absolute, readable regular file (not a symlink) outside the repository, and it must exit successfully. |
+| `FUZZMUSTER_REQUIRE_TAG`           | `0`               | `1` makes the tag version guard also require a clean detached checkout of the pushed tag, matching remote and `origin/main` (needs `GH_TOKEN`).                                                         |
+| `FUZZMUSTER_LIMENSAFE_BIN`         | `limensafe`       | Absolute path to the public-surface scanner when it is not on `PATH`.                                                                                                                                   |
+| `FUZZMUSTER_SURFACE_SCOPE`         | `pr`              | `release` scans every commit message in history; the pull-request and release targets set it themselves.                                                                                                |
+| `FUZZMUSTER_SURFACE_BASE`          | `origin/main`     | Base commit for the pull-request commit-message scan.                                                                                                                                                   |
+| `FUZZMUSTER_SURFACE_PR_TEXT`       | unset             | Non-empty file holding the pull-request title and body to scan.                                                                                                                                         |
+| `FUZZMUSTER_SURFACE_SCAN_REQUIRED` | `0`               | `1` fails instead of skipping when `LIMENSAFE_CATALOG_PATH` is unset; `make pr-final` and the release targets set it themselves.                                                                        |
+| `FUZZMUSTER_RELEASE_RUN_ID`        | unset             | Release workflow run to download when more than one successful run exists for the tag.                                                                                                                  |
+| `FUZZMUSTER_RELEASE_RUN_ATTEMPT`   | unset             | Required current attempt of that run; the download refuses another.                                                                                                                                     |
+| `PYTHON`                           | first with PyYAML | Python 3 used by the release scripts; the workflow pin check needs PyYAML. The Makefile picks the first of `python3`, `python3.14`, `python3.13`, `python3.12` that has it.                             |
 
 Must stay unset: `FUZZMUSTER_SURFACE_RELEASE_BASE` (the release scan refuses
 any override of its base), `FUZZMUSTER_TEST_FAIL_ANCHOR_INSTALL` (a
@@ -153,6 +157,11 @@ empty value, so `unset RELEASE_TAG` first.
       the tag ruleset but does not enforce it; `make release-preflight` does,
       so rerun it if anything changed since.
 - [ ] Compare the local and remote tag objects: `make release-verify-remote-tag`
+- [ ] Before detaching, record the approved tag object and commit to the absent
+      `FUZZMUSTER_RELEASE_ANCHOR_FILE`:
+      `FUZZMUSTER_EXPECTED_TAG_OBJECT="$(git rev-parse "$FUZZMUSTER_RELEASE_TAG")" FUZZMUSTER_EXPECTED_COMMIT="$(git rev-parse "$FUZZMUSTER_RELEASE_TAG^{commit}")" make release-record-anchor`.
+      It verifies the published tag against both values first and never
+      overwrites an existing anchor.
 - [ ] Detach this checkout at the tag: `make release-detach`. It re-verifies
       the published tag (`make release-verify-published-tag`, which installs
       the verified object as the local tag), checks that the tag's commit is on
@@ -161,39 +170,62 @@ empty value, so `unset RELEASE_TAG` first.
 
 ### Artifacts (maintainer machine)
 
-Run these from the detached tag left by `make release-detach`, so the
-binaries carry the tagged version and commit. `make package-sign` refuses to
-start unless HEAD is the clean, detached commit of `FUZZMUSTER_RELEASE_TAG`
-(`make release-guard-detached`) and the go command is the toolchain CI tests,
-the `GO_TOOLCHAIN` pinned in `.github/workflows/ci.yml`
-(`make release-guard-go-toolchain`). The Makefile sets `GOTOOLCHAIN=local`, so
-when `go` on `PATH` is another version, name the pinned one:
-`make package-sign GO=/path/to/goX.Y.Z/bin/go`.
+Pushing the tag starts `.github/workflows/release.yml`, which builds the five
+archives and the SBOM read-only and uploads them as workflow artifacts with
+the tag identity. CI holds no signing key. The maintainer downloads one exact
+successful run, checks every byte against the recorded tag, adds the public
+material from the tagged commit, regenerates `SHA256SUMS` over the whole set,
+signs it and publishes. Each step after the anchor refuses to start unless
+HEAD is the clean, detached commit of `FUZZMUSTER_RELEASE_TAG`
+(`make release-guard-detached`) and the staged anchor matches the one
+`make release-record-anchor` recorded, re-verifying the published tag
+against it. GitHub steps run against github.com only and refuse `GH_REPO`.
 
-- [ ] Build, package and sign: `make package-sign` with the same
-      `FUZZMUSTER_RELEASE_TAG`, `FUZZMUSTER_GPG_HOMEDIR`,
+- [ ] Wait for the release workflow run for the tag to succeed, then start
+      from an empty staging area: `make release-clean`
+- [ ] Download the CI build: `make release-download`. It selects the single
+      successful run for the tag and commit (or the one named by
+      `FUZZMUSTER_RELEASE_RUN_ID` and `FUZZMUSTER_RELEASE_RUN_ATTEMPT`),
+      requires its identity artifact to equal the recorded anchor, checks the
+      archives against the workflow's `SHA256SUMS` and then discards that
+      manifest. Output in `dist/release/`: the archives and
+      `fuzzmuster.cdx.json`.
+- [ ] Stage the public material from the tagged commit:
+      `make release-stage-public` (`expected-fingerprints.{txt,ndjson}`, the
+      pin as `fuzzmuster-release-signing-key.asc` once
+      `scripts/verify-public-key.sh` accepts it, and
+      `docs/releases/vX.Y.Z.md` as `release-notes-vX.Y.Z.md`)
+- [ ] Write `SHA256SUMS` over the staged set: `make release-checksums`
+- [ ] Sign it: `make release-sign` with the same `FUZZMUSTER_GPG_HOMEDIR`,
       `FUZZMUSTER_PGP_KEY_ID`, `FUZZMUSTER_GPG_SIGNING_FINGERPRINT` and
       `FUZZMUSTER_DECERNOR_BIN` as the tag step. It signs with the committed
-      signing subkey only, verifies `SHA256SUMS.asc` in a fresh keyring
-      imported only from `docs/security/release-signing-keys.asc`, and
-      copies that pin to `dist/release/fuzzmuster-release-signing-key.asc`
-      after `scripts/verify-public-key.sh` accepts it. Any failure stops the
-      step. Output in `dist/release/`: one archive per release platform,
-      `SHA256SUMS`, `SHA256SUMS.asc` and the public key.
-- [ ] Re-check the published key file: `make verify-release-key`. It
-      accepts only GnuPG's own byte-for-byte export of version 4 public
-      keys, with `Name <email>` user IDs of at most 64 bytes and standard
-      signature subpackets (see the threat model in `scripts/pubkey-check.py`); a pin exported by
-      a different GnuPG version may be refused (fail closed) and must then be
-      re-exported and re-reviewed.
-- [ ] Generate the SBOM: `make dependencies` (`sbom/fuzzmuster.cdx.json`)
-- [ ] Create a draft GitHub release for the tag with the notes from
-      `docs/releases/vX.Y.Z.md`, and upload the archives, `SHA256SUMS`,
-      `SHA256SUMS.asc`, the public key and the SBOM
-- [ ] Publish the release only when every asset is attached: immutable
-      releases forbid changing assets after publication
+      signing subkey only and verifies `SHA256SUMS.asc` in a fresh keyring
+      imported only from `docs/security/release-signing-keys.asc`.
+- [ ] Verify the staged set (inventory, checksums, public material against
+      the tagged commit, signature): `make release-verify`
+- [ ] Create the draft release at the tag's commit with every asset:
+      `make release-create-draft`. It refuses an existing release.
+- [ ] Publish: `make release-publish`. It byte-compares the draft's assets
+      with `dist/release`, publishes, and requires GitHub to report the
+      release published and immutable: assets cannot change after this.
+- [ ] Download and verify the published release into `dist/published`:
+      `make release-stage-published`
 - [ ] Return to the branch `make release-detach` recorded (`main` if none):
       `make release-reattach`, then `make release-sync-main`
+
+Fallback when the release workflow cannot produce the build: in place of
+`make release-download`, build and stage locally from the detached tag with
+`make release-stage-local-build`, then continue at `make release-stage-public`.
+It requires the same recorded anchor and an empty `dist/release`, builds with
+`make package` and `make dependencies` using the Go toolchain CI tests (the
+`GO_TOOLCHAIN` pinned in `.github/workflows/ci.yml`,
+`make release-guard-go-toolchain`), refuses a dirty tree or one the build
+changes, checks the archives against the `SHA256SUMS` that packaged them and
+then discards it. The Makefile sets `GOTOOLCHAIN=local`, so when `go` on
+`PATH` is another version, name the pinned one:
+`make release-stage-local-build GO=/path/to/goX.Y.Z/bin/go`. Every later step,
+signing and publication included, is the same. `make package-sign` still
+packages and signs locally but is not a publish path.
 
 ### Public Pin Maintenance
 

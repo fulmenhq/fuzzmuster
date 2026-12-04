@@ -19,7 +19,9 @@ BUILD_DATE := $(or $(shell git log -1 --format=%cI 2>/dev/null),unknown)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(BUILD_DATE)
 GO ?= go
 GOBUILD := $(GO) build -trimpath -buildvcs=false -ldflags="$(LDFLAGS)"
-PYTHON ?= python3
+# The first Python 3 with PyYAML (the workflow pin needs it), probed with
+# -P -B -E so a yaml.py in the working directory is never imported.
+PYTHON ?= $(shell for p in python3 python3.14 python3.13 python3.12; do if command -v $$p >/dev/null 2>&1 && $$p -P -B -E -c 'import yaml' >/dev/null 2>&1; then echo $$p; exit 0; fi; done; echo python3)
 export PYTHON
 
 # No cgo, ever: the shipped binary and library are pure Go. `:=` (not `?=`)
@@ -66,9 +68,11 @@ REQUIRE_GONEAT = @if [ -z "$(GONEAT_BIN)" ]; then echo "error: goneat not found;
 .PHONY: deps-check-test content-check surface-tests check check-platform precommit prepush pr-final
 .PHONY: clean license-check surface-scan surface-scan-ci surface-scan-release release-tooling-test
 .PHONY: release-github-preflight release-preflight release-guard-tag-name release-guard-tag-version release-guard-release-surfaces sync-changelog-links release-prepare-tag-message release-tag
-.PHONY: fixtures-check fixtures-build third-party-check
+.PHONY: fixtures-check fixtures-build third-party-check workflow-pin
 .PHONY: release-push-tag release-verify-tag release-verify-published-tag release-verify-remote-tag release-export-pin release-validate-pin release-insert-anchors release-anchors-check
 .PHONY: release-sync-main release-detach release-guard-detached release-guard-go-toolchain release-reattach
+.PHONY: release-record-anchor release-clean release-download release-stage-local-build release-stage-public release-checksums release-sign
+.PHONY: release-verify release-create-draft release-publish release-stage-published
 
 all: check
 
@@ -206,7 +210,7 @@ build-all: verify-embedded-identity ## Build every release platform into bin/ wi
 package: build-all ## Package release archives and SHA256SUMS into dist/release (no signing)
 	@BINARY_NAME=$(BINARY_NAME) scripts/package-artifacts.sh
 
-package-sign: release-guard-detached release-guard-go-toolchain ## Package and sign SHA256SUMS from the detached release tag (maintainer; fails closed)
+package-sign: release-guard-detached release-guard-go-toolchain ## Package and sign SHA256SUMS locally; not the publish path (use release-stage-local-build); fails closed
 	@$(MAKE) --no-print-directory build-all
 	@SIGN=1 BINARY_NAME=$(BINARY_NAME) scripts/package-artifacts.sh
 
@@ -242,6 +246,9 @@ fixtures-check: ## The v0 result fixtures match their builder (expected.json fil
 
 fixtures-build: ## Rebuild the v0 result fixtures (keeps hand-written expected.json files)
 	@$(PYTHON) -I -B scripts/fixtures-v0.py build
+
+workflow-pin: ## Every workflow and local action matches its reviewed digest and is read-only (needs PyYAML)
+	@$(PYTHON) -P -B -E scripts/release-workflow-pin.py check
 
 third-party-check: ## Copied third-party schemas match the checksums in their PROVENANCE.md
 	@$(PYTHON) -I -B scripts/third-party-check.py
@@ -336,6 +343,45 @@ release-guard-go-toolchain: ## $(GO) is the Go toolchain CI tests (GO_TOOLCHAIN 
 release-reattach: ## Return from the detached release tag to the branch release-detach left
 	@scripts/release-checkout.sh reattach
 
+# Workflow-built artifacts (.github/workflows/release.yml), staged, signed and
+# published from the detached release tag. Every step binds to the ceremony
+# anchor that release-record-anchor writes to FUZZMUSTER_RELEASE_ANCHOR_FILE.
+release-record-anchor: release-guard-tag-name ## Maintainer-only: record the approved tag object and commit outside the checkout (no overwrite)
+	@scripts/release-record-anchor.sh
+
+release-clean: ## Remove the staged dist/release and dist/published sets and their anchors
+	@scripts/release-clean.sh
+
+release-download: release-guard-detached ## Stage the archives and SBOM from the exact successful release workflow run
+	@scripts/release-fetch-ci-artifacts.sh "$${FUZZMUSTER_RELEASE_TAG}" dist/release
+
+release-stage-local-build: release-guard-detached release-guard-go-toolchain ## Fallback for release-download: build, package and SBOM locally, then stage them
+	@scripts/release-stage-local-build.sh "$${FUZZMUSTER_RELEASE_TAG}" dist/release
+
+release-stage-public: release-guard-detached ## Stage the public key, anchors and notes from the tagged commit
+	@scripts/release-stage-public.sh dist/release
+
+release-checksums: release-guard-detached ## Write SHA256SUMS over the staged release set
+	@scripts/generate-checksums.sh dist/release
+
+release-sign: release-guard-detached ## Maintainer-only: sign SHA256SUMS with the committed signing subkey
+	@scripts/sign-release-assets.sh dist/release
+
+release-verify: release-guard-detached ## Verify the staged set: inventory, checksums, public material, signature
+	@scripts/validate-release-assets.sh dist/release signed
+	@scripts/verify-checksums.sh dist/release
+	@scripts/verify-staged-public.sh dist/release
+	@scripts/verify-signatures.sh dist/release
+
+release-create-draft: release-guard-detached ## Maintainer-only: create the draft release from the verified signed set
+	@scripts/release-create-draft.sh "$${FUZZMUSTER_RELEASE_TAG}" dist/release
+
+release-publish: release-guard-detached ## Maintainer-only: publish the draft after byte-verifying it; require immutable
+	@scripts/release-publish.sh dist/release
+
+release-stage-published: release-guard-detached ## Download and verify the published release into dist/published
+	@scripts/release-stage-published.sh "$${FUZZMUSTER_RELEASE_TAG}" dist/published
+
 release-export-pin: ## Maintainer-only: export the approved public key when no pin exists
 	@scripts/release-export-pin.sh
 
@@ -354,7 +400,7 @@ release-anchors-check: ## The committed public pin matches both fingerprint anch
 check-platform: version-check vet-fmt test smoke deps-check content-check surface-tests license-check fixtures-check third-party-check ## Native-cell subset of check (no goneat)
 	@echo "[ok] check-platform"
 
-check: check-platform fmt-check lint deps-check-test ## Everything the Linux CI cells run
+check: check-platform fmt-check lint deps-check-test workflow-pin ## Everything the Linux CI cells run
 	@echo "[ok] check"
 
 precommit: vet-fmt test ## Fast pre-commit gate

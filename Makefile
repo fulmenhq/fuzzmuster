@@ -68,7 +68,7 @@ REQUIRE_GONEAT = @if [ -z "$(GONEAT_BIN)" ]; then echo "error: goneat not found;
 .PHONY: release-github-preflight release-preflight release-guard-tag-name release-guard-tag-version release-guard-release-surfaces sync-changelog-links release-prepare-tag-message release-tag
 .PHONY: fixtures-check fixtures-build third-party-check
 .PHONY: release-push-tag release-verify-tag release-verify-published-tag release-verify-remote-tag release-export-pin release-validate-pin release-insert-anchors release-anchors-check
-.PHONY: release-sync-main release-detach release-guard-detached release-reattach
+.PHONY: release-sync-main release-detach release-guard-detached release-guard-go-toolchain release-reattach
 
 all: check
 
@@ -206,7 +206,7 @@ build-all: verify-embedded-identity ## Build every release platform into bin/ wi
 package: build-all ## Package release archives and SHA256SUMS into dist/release (no signing)
 	@BINARY_NAME=$(BINARY_NAME) scripts/package-artifacts.sh
 
-package-sign: release-guard-detached ## Package and sign SHA256SUMS from the detached release tag (maintainer; fails closed)
+package-sign: release-guard-detached release-guard-go-toolchain ## Package and sign SHA256SUMS from the detached release tag (maintainer; fails closed)
 	@$(MAKE) --no-print-directory build-all
 	@SIGN=1 BINARY_NAME=$(BINARY_NAME) scripts/package-artifacts.sh
 
@@ -329,6 +329,9 @@ release-detach: release-verify-published-tag ## Check out the verified release t
 
 release-guard-detached: ## HEAD is the clean, detached commit of FUZZMUSTER_RELEASE_TAG
 	@scripts/release-checkout.sh guard-detached
+
+release-guard-go-toolchain: ## $(GO) is the Go toolchain CI tests (GO_TOOLCHAIN in ci.yml)
+	@GO="$(GO)" scripts/release-guard-go-toolchain.sh
 
 release-reattach: ## Return from the detached release tag to the branch release-detach left
 	@scripts/release-checkout.sh reattach

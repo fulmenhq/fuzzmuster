@@ -17,7 +17,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `make package-sign` runs only from the clean, detached commit of
-  `FUZZMUSTER_RELEASE_TAG`.
+  `FUZZMUSTER_RELEASE_TAG`, and only with the Go toolchain CI tests, the
+  `GO_TOOLCHAIN` in `.github/workflows/ci.yml`
+  (`make release-guard-go-toolchain`).
 
 ## [0.1.0] - 2026-12-03
 

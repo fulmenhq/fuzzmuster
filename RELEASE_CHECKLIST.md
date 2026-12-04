@@ -164,7 +164,11 @@ empty value, so `unset RELEASE_TAG` first.
 Run these from the detached tag left by `make release-detach`, so the
 binaries carry the tagged version and commit. `make package-sign` refuses to
 start unless HEAD is the clean, detached commit of `FUZZMUSTER_RELEASE_TAG`
-(`make release-guard-detached`).
+(`make release-guard-detached`) and the go command is the toolchain CI tests,
+the `GO_TOOLCHAIN` pinned in `.github/workflows/ci.yml`
+(`make release-guard-go-toolchain`). The Makefile sets `GOTOOLCHAIN=local`, so
+when `go` on `PATH` is another version, name the pinned one:
+`make package-sign GO=/path/to/goX.Y.Z/bin/go`.
 
 - [ ] Build, package and sign: `make package-sign` with the same
       `FUZZMUSTER_RELEASE_TAG`, `FUZZMUSTER_GPG_HOMEDIR`,

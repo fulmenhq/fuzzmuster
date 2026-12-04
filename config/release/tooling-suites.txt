@@ -7,6 +7,7 @@ release-checkout
 release-decernor
 release-gh
 release-github-preflight
+release-guard-go-toolchain
 release-guard-release-surfaces
 release-guard-tag-version
 release-pin-precursors

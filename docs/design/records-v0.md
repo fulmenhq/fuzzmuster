@@ -430,11 +430,22 @@ same inputs always give the same plan digest. The digest is the contract: a
 run and `verify` are bound to it, and the bytes of the written file
 (indentation, key order) are not.
 
+- **Project root.** Target paths and seeds resolve against the project
+  root: the project file's directory, or the directory `--root` names on
+  `doctor`, `plan` and `replay` when the file is kept outside the tree. The
+  root is not recorded: a plan is bound to the project file's bytes and to
+  seed manifests with relative paths, so it holds wherever the tree is
+  checked out. Nothing checks that the tree at the root is the plan's
+  revision. Seeds must be inside the root; seeds kept beside a project file
+  outside the tree are not reachable in v0. When `--root` is not given and
+  the project file's directory holds none of the target paths, a missing
+  seed directory refusal says to pass `--root`.
 - **Profile.** v0 plans cover a `mutate` profile with a `platform` and a
   `toolchain`, and a `replay` profile with a `toolchain` and a
   `worker_deadline_kill` requirement (see Replay). A
   profile missing what its mode needs, and a profile whose targets use more
-  than one adapter, are refused. The
+  than one adapter, are refused, with every gap in the profile listed in
+  one refusal. The
   toolchain must name exactly the adapter's toolchain (`rust` for
   `cargo-fuzz`, `go` for `go-native`); its value becomes
   `toolchain.toolchain`.
@@ -457,7 +468,7 @@ run and `verify` are bound to it, and the bytes of the written file
   project file as read.
 - **Seeds.** Each job's manifest is built from its target's seed directory,
   or from its list of seed files and directories (see Replay), relative to
-  the project file's directory. The seed directory and every
+  the project root. The seed directory and every
   directory on the way to it must be a real directory; below it, entries are
   walked recursively, and a link or special file is refused, not skipped.
   Every path must be a `relPath` (no segment starting with `.`), so a file
@@ -508,7 +519,7 @@ every case the reviewer expected ran against the pinned seeds.
   not a seed directory, such as a JSON Lines file of conformance vectors with
   each line used several times. Its manifest lists every regular file under
   each source, with the same walk rules and limits. Entry paths are relative
-  to the project file's directory, sorted. A source inside another, or two
+  to the project root, sorted. A source inside another, or two
   sources naming one file or directory, are refused: first as strings in the
   project file, then by file identity, so a file system that folds case (or
   a hard link) cannot list a file twice on one host and refuse it on
@@ -674,8 +685,11 @@ Verify, for a replay plan:
 
 ## Starter project file
 
-`init [dir]` writes `<dir>/fuzzmuster.yaml` listing the fuzz targets it finds
-below `dir`. Discovery suggests; the reviewed file decides.
+`init [dir]` writes `<dir>/fuzzmuster.yaml`, or the file `--out` names,
+listing the fuzz targets it finds below `dir`, with target paths relative to
+`dir`. Discovery suggests; the reviewed file decides. With `--out` it names,
+on stderr, the `--project` and `--root` pair to pass to `doctor`, `plan` and
+`replay`.
 
 - **Discovery.** Files are read; nothing is run, fetched or compiled, and no
   link is followed, whether directory, marker file or source. Hidden
@@ -689,18 +703,31 @@ below `dir`. Discovery suggests; the reviewed file decides.
   (`FuzzParseRecord` → `parse_record`). A Go test file is opened without
   blocking on a FIFO and must be the file its directory listing named; one
   swapped since is refused.
+- **Names.** A `cargo-fuzz` name is the file's stem. When targets of both
+  adapters are found, every name takes its toolchain's prefix and a dot
+  (`rust.load`, `go.load`), so paired Rust and Go targets are both listed.
+  Targets of one adapter that share a name also take the last element of
+  their path (`go.kv.load`). Names are suggestions: profiles and records
+  refer to targets by name, so the operator settles them before the file is
+  committed, and `init` says so on stderr. The `adapter` field, not the
+  name, decides how a target runs. Pairing is not inferred from names.
 - **Refusals.** A discovered name or path the project file cannot hold, or
-  two targets of one name, is refused with the candidates named, never
-  renamed. A Go fuzz test in `dir` itself is refused: a v0 project file
+  two targets that still share a name, is refused with the candidates
+  named. A Go fuzz test in `dir` itself is refused: a v0 project file
   cannot name its own directory as a target path.
 - **Content.** The file names each target and one `replay` profile,
-  `public`, and nothing else: no seeds, platform, toolchain, budget or
-  mutate profile, which are the operator's decisions. It loads as the
-  project file it is, and is written with every value quoted.
+  `public`, or with targets of both adapters one per toolchain listing its
+  targets (`go.public`, `rust.public`), as a plan has one toolchain. Nothing
+  else: no seeds, platform, toolchain, budget or mutate profile, which are
+  the operator's decisions. A comment on each profile says what a plan
+  needs before it accepts the profile. It loads as the project file it is,
+  and is written with every value quoted.
 - **Limits.** The walk visits at most 100,000 files and directories, 32
   levels deep. A Go test file over 4 MiB, or more than 256 MiB of them in
   all, is refused.
-- **Output.** An existing file is never replaced (54). stdout carries the
+- **Output.** An existing file is never replaced (54), so `init` never
+  renames a target in a project file; targets added later are named by
+  hand. stdout carries the
   path written, or with `--format json` a document
   ([`init-output.schema.json`](../../schemas/fuzzmuster/v0/init-output.schema.json)).
 

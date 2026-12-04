@@ -22,6 +22,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   release notes and fingerprint anchors to the signed `SHA256SUMS`.
   When the workflow cannot build, `make release-stage-local-build` stages a
   local build in place of `release-download`, bound to the same anchor.
+- `init --out FILE` writes the starter project file outside the scanned
+  tree, and `doctor`, `plan` and `replay` take `--root DIR`, the directory
+  target paths and seeds resolve against when the project file is kept
+  outside the tree. Without `--root`, nothing changes. A missing seed
+  directory refusal points at `--root` when the project file's directory
+  holds none of the target paths.
 - `make release-verify-published-tag` can check the published tag against a
   recorded tag object and commit.
 - A reviewed digest pin for every workflow and local action
@@ -39,6 +45,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`make release-guard-go-toolchain`).
 - `make package-sign` is no longer the documented publish path; the local
   fallback is `make release-stage-local-build`.
+- `init` lists paired Rust and Go targets of the same name. When it finds
+  targets of both adapters, every name takes its toolchain's prefix and a
+  dot (`rust.load`, `go.load`), and it writes a replay profile per toolchain
+  (`go.public`, `rust.public`). Targets of one adapter that share a name
+  take the last element of their path (`go.kv.load`). With one adapter and
+  no shared names, names are as before. No schema changes; existing project
+  files stay valid, and `init` still never rewrites one.
+- `init`'s starter profiles say what `plan` needs before it accepts them,
+  and `plan` lists every gap in a profile in one refusal instead of the
+  first.
+- Builds from the Makefile record whether the tree had changes, so
+  `version --extended` reports the modified state instead of `unknown`.
+- The Makefile warns that a `GOTOOLCHAIN` in the environment is ignored and
+  that `GO=` names another toolchain.
 
 ## [0.1.0] - 2026-12-03
 

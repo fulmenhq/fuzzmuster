@@ -23,7 +23,7 @@ import (
 )
 
 func newPlanCmd() *cobra.Command {
-	var profile, projectPath, out, revision, adapterVersion, budget, manifests, format string
+	var profile, projectPath, root, out, revision, adapterVersion, budget, manifests, format string
 	cmd := &cobra.Command{
 		Use:   "plan --profile <name> --revision <commit> --out <plan.json>",
 		Short: "Derive a plan from a project profile, its seeds and a revision",
@@ -38,15 +38,17 @@ The digest, not the file's bytes, is what a run and verify are bound to.
 revision and does not check the checkout against it, or run git at all.
 From a git checkout, pass --revision "$(git rev-parse HEAD)".
 
+%s
+
 --out and any --seed-manifests file are never replaced. --format json
 writes a document described by schemas/fuzzmuster/v0/plan-output.schema.json.
 See docs/design/records-v0.md for the derivation.
 
-Exit codes: %d written; %d the project file does not exist; %d a seed
-directory or seed source does not exist; %d the project, profile or seeds
+Exit codes: %d written; %d the project file does not exist; %d --root, a
+seed directory or a seed source does not exist; %d the project, profile or seeds
 cannot produce a plan; %d an output file exists or cannot be written; %d
 usage.`,
-			foundry.ExitSuccess, foundry.ExitFileNotFound, foundry.ExitDirectoryNotFound,
+			rootLong, foundry.ExitSuccess, foundry.ExitFileNotFound, foundry.ExitDirectoryNotFound,
 			foundry.ExitDataInvalid, foundry.ExitFileWriteError, foundry.ExitUsage),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -89,13 +91,16 @@ usage.`,
 			if err != nil {
 				return planError(err)
 			}
-			dir := filepath.Dir(projectPath)
-			root, err := os.OpenRoot(dir)
+			dir, rootGiven, err := projectRoot(cmd, root, projectPath)
+			if err != nil {
+				return err
+			}
+			rootFS, err := os.OpenRoot(dir)
 			if err != nil {
 				return &InputError{foundry.ExitDataInvalid, fmt.Errorf("project directory %s: %s", quoted(dir), reason(err))}
 			}
-			defer func() { _ = root.Close() }()
-			seeds := &plan.DirSeeds{Root: root}
+			defer func() { _ = rootFS.Close() }()
+			seeds := &plan.DirSeeds{Root: rootFS}
 			res, err := sel.Build(seeds, plan.Options{
 				FileDigest:     canonjson.ByteDigest(raw),
 				Revision:       revision,
@@ -103,7 +108,7 @@ usage.`,
 				Budget:         budget,
 			})
 			if err != nil {
-				return planError(err)
+				return withRootHint(planError(err), dir, rootGiven, p)
 			}
 
 			// Every output is checked before any is written, and a failure
@@ -128,7 +133,8 @@ usage.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&profile, "profile", "", "the profile to plan (required)")
-	f.StringVar(&projectPath, "project", "fuzzmuster.yaml", "the project file; seed paths are relative to its directory")
+	f.StringVar(&projectPath, "project", "fuzzmuster.yaml", "the project file")
+	f.StringVar(&root, "root", "", rootFlagHelp)
 	f.StringVar(&out, "out", "", "the plan file to write; never replaced (required)")
 	f.StringVar(&revision, "revision", "", "the subject revision, asserted by the caller (required)")
 	f.StringVar(&adapterVersion, "adapter-version", "", "the adapter version to record; omitted when not given")

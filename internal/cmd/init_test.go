@@ -226,3 +226,125 @@ func TestFreshCheckoutInitDoctorPlan(t *testing.T) {
 		t.Fatal("the plan from a fresh checkout differs from the fixture")
 	}
 }
+
+// writeTree writes files below a new directory named name.
+func writeTree(t *testing.T, name string, files map[string]string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	for p, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// pairedFiles lays out a library with paired targets: cargo-fuzz targets
+// under fuzz/ and Go fuzz tests of the same names in package yaml.
+func pairedFiles() map[string]string {
+	files := map[string]string{"fuzz/Cargo.toml": ""}
+	goSrc := "package yaml\nimport \"testing\"\n"
+	for stem, fn := range map[string]string{"load": "Load", "decode_wire": "DecodeWire", "emit_round_trip": "EmitRoundTrip", "lint_yaml11": "LintYAML11", "encode": "Encode"} {
+		files["fuzz/fuzz_targets/"+stem+".rs"] = ""
+		goSrc += "func Fuzz" + fn + "(f *testing.F) {}\n"
+	}
+	files["yaml/fuzz_test.go"] = goSrc
+	return files
+}
+
+// With paired Rust and Go targets, init lists all ten under prefixed names
+// and writes a replay profile per toolchain; plan then lists every gap in
+// one refusal, and doctor accepts the file.
+func TestInitPairedTargets(t *testing.T) {
+	dir := writeTree(t, "paired", pairedFiles())
+	r := runWith(t, fixtureInfo(), nil, "init", dir)
+	if r.code != 0 || !strings.Contains(r.stderr, "target names are suggestions") {
+		t.Fatalf("exit %d, stderr %q, err %v", r.code, r.stderr, r.err)
+	}
+	out := filepath.Join(dir, "fuzzmuster.yaml")
+	p := loadProjectFile(t, out)
+	var got []string
+	for _, tg := range p.Targets {
+		got = append(got, tg.Adapter+":"+tg.Name)
+	}
+	want := "go-native:go.decode_wire go-native:go.emit_round_trip go-native:go.encode go-native:go.lint_yaml11 go-native:go.load " +
+		"cargo-fuzz:rust.decode_wire cargo-fuzz:rust.emit_round_trip cargo-fuzz:rust.encode cargo-fuzz:rust.lint_yaml11 cargo-fuzz:rust.load"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("targets %s\nwant    %s", strings.Join(got, " "), want)
+	}
+	if len(p.Profiles) != 2 {
+		t.Fatalf("profiles %+v", p.Profiles)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, r := strings.Index(string(raw), "\n  go.public:\n"), strings.Index(string(raw), "\n  rust.public:\n"); g < 0 || r < g {
+		t.Fatalf("profiles not written go first, then rust:\n%s", raw)
+	}
+	for name, tgs := range map[string]string{
+		"go.public":   "go.decode_wire go.emit_round_trip go.encode go.lint_yaml11 go.load",
+		"rust.public": "rust.decode_wire rust.emit_round_trip rust.encode rust.lint_yaml11 rust.load",
+	} {
+		if pr := p.Profiles[name]; pr.Mode != "replay" || strings.Join(pr.Targets, " ") != tgs {
+			t.Errorf("profile %s: %+v", name, pr)
+		}
+	}
+
+	pathWith(t, "cargo", "go")
+	if r, _ := doctorJSON(t, "--project", out); r.code != 0 {
+		t.Fatalf("doctor exit %d: %s", r.code, r.stdout)
+	}
+
+	r = runWith(t, fixtureInfo(), nil, "plan", "--profile", "go.public", "--project", out,
+		"--out", filepath.Join(t.TempDir(), "plan.json"), "--revision", fixtureRevision)
+	wantGaps := "profile go.public cannot be planned until all of these are fixed:\n" +
+		"  profile go.public has no toolchain; a plan needs one\n" +
+		"  profile go.public is a replay profile without a worker_deadline_kill requirement; a replay never runs a target without a deadline\n"
+	for _, n := range []string{"go.decode_wire", "go.emit_round_trip", "go.encode", "go.lint_yaml11", "go.load"} {
+		wantGaps += "  profile go.public is a replay profile, and target " + n + " declares no expected_cases; a replay plan needs the reviewed case count\n"
+	}
+	if r.code != foundry.ExitDataInvalid || !strings.Contains(r.err.Error()+"\n", wantGaps) {
+		t.Fatalf("plan exit %d, err %v\nwant %s", r.code, r.err, wantGaps)
+	}
+}
+
+// Names stay stable once written: a project started with one adapter keeps
+// its bare names when a second adapter's targets are added, because init
+// never rewrites an existing file.
+func TestInitKeepsNamesOnceWritten(t *testing.T) {
+	files := pairedFiles()
+	goOnly := map[string]string{"yaml/fuzz_test.go": files["yaml/fuzz_test.go"]}
+	dir := writeTree(t, "paired", goOnly)
+	if r := runWith(t, fixtureInfo(), nil, "init", dir); r.code != 0 {
+		t.Fatalf("exit %d, err %v", r.code, r.err)
+	}
+	out := filepath.Join(dir, "fuzzmuster.yaml")
+	before, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := loadProjectFile(t, out); p.Targets[0].Name != "decode_wire" || p.Profiles["public"].Mode != "replay" {
+		t.Fatalf("one adapter: %+v", p)
+	}
+	for p, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := runWith(t, fixtureInfo(), nil, "init", dir)
+	if r.code != foundry.ExitFileWriteError || !strings.Contains(r.err.Error(), "already exists") {
+		t.Fatalf("exit %d, err %v", r.code, r.err)
+	}
+	if after, _ := os.ReadFile(out); string(after) != string(before) {
+		t.Fatal("init changed an existing project file")
+	}
+}

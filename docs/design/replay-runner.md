@@ -245,12 +245,12 @@ The snapshot is what the harness runs from, and it is hashed twice
 (records-v0 § Replay, Seed digest):
 
 1. The project's seed sources for the job's target are copied into
-   `<private>/snapshot/`, keeping their paths relative to the project file's
-   directory, with the plan's walk rules: regular files only, and no links.
+   `<private>/snapshot/`, keeping their paths relative to the project root
+   (the project file's directory, or `--root`), with the plan's walk rules: regular files only, and no links.
    An empty directory is created for the target's package `path`.
 2. The copy is made read-only. Its manifest is computed in the plan's form,
    which keeps paths relative to the seed directory for the one-directory
-   form and relative to the project file's directory for the list form.
+   form and relative to the project root for the list form.
    The manifest is compared with the plan's `seeds.manifest_digest` for the
    job.
 3. If it differs, the binary is not run. The attempt is `seeds_changed`,
@@ -285,9 +285,9 @@ a later job fail to start or run another binary. That is not defended: a
 harness is the project's own code, and replay's results already rest on
 it reporting its cases honestly.
 
-Seeds are read for every job through a handle on the project directory,
-taken before anything runs, so a link or FIFO a harness leaves at the
-project directory's path cannot redirect or block a later job's copy.
+Seeds are read for every job through a handle on the project root, taken
+before anything runs, so a link or FIFO a harness leaves at the project
+root's path cannot redirect or block a later job's copy.
 
 The snapshot records the directories and files it is made of as it makes
 them, so it is bounded by the seed manifest. Making it read-only, before

@@ -98,6 +98,68 @@ func TestFindsGoFuzzTests(t *testing.T) {
 	}
 }
 
+// A Go fuzz function per file, importing testing.
+func goTargets(pkg string, funcs ...string) string {
+	s := "package " + pkg + "\nimport \"testing\"\n"
+	for _, f := range funcs {
+		s += "func " + f + "(f *testing.F) {}\n"
+	}
+	return s
+}
+
+// Paired Rust and Go targets, laid out as a library with cargo-fuzz targets
+// under fuzz/ and the same names as Go fuzz tests in one package, are all
+// listed: every name takes its toolchain's prefix.
+func TestPairedRustAndGoTargets(t *testing.T) {
+	dir := tree(t, map[string]string{
+		"fuzz/Cargo.toml":                      "",
+		"fuzz/fuzz_targets/load.rs":            "",
+		"fuzz/fuzz_targets/decode_wire.rs":     "",
+		"fuzz/fuzz_targets/emit_round_trip.rs": "",
+		"fuzz/fuzz_targets/lint_yaml11.rs":     "",
+		"fuzz/fuzz_targets/encode.rs":          "",
+		"yaml/fuzz_test.go":                    goTargets("yaml", "FuzzLoad", "FuzzDecodeWire", "FuzzEmitRoundTrip", "FuzzLintYAML11", "FuzzEncode"),
+	})
+	got, err := find(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "go-native:yaml:go.decode_wire:FuzzDecodeWire go-native:yaml:go.emit_round_trip:FuzzEmitRoundTrip " +
+		"go-native:yaml:go.encode:FuzzEncode go-native:yaml:go.lint_yaml11:FuzzLintYAML11 go-native:yaml:go.load:FuzzLoad " +
+		"cargo-fuzz:fuzz:rust.decode_wire:decode_wire cargo-fuzz:fuzz:rust.emit_round_trip:emit_round_trip " +
+		"cargo-fuzz:fuzz:rust.encode:encode cargo-fuzz:fuzz:rust.lint_yaml11:lint_yaml11 cargo-fuzz:fuzz:rust.load:load"
+	if names(got) != want {
+		t.Fatalf("found %s\nwant  %s", names(got), want)
+	}
+	// With one adapter, names stay bare.
+	got, err = find(t, dir, "go-native")
+	want = "go-native:yaml:decode_wire:FuzzDecodeWire go-native:yaml:emit_round_trip:FuzzEmitRoundTrip " +
+		"go-native:yaml:encode:FuzzEncode go-native:yaml:lint_yaml11:FuzzLintYAML11 go-native:yaml:load:FuzzLoad"
+	if err != nil || names(got) != want {
+		t.Fatalf("go-native only: %s, %v", names(got), err)
+	}
+}
+
+// Targets of one adapter that share a name take the last element of their
+// path; targets whose names are not shared keep them.
+func TestSharedNamesTakeTheirPath(t *testing.T) {
+	files := map[string]string{
+		"kv/kv_test.go":   goTargets("kv", "FuzzLoad", "FuzzParse"),
+		"doc/doc_test.go": goTargets("doc", "FuzzLoad"),
+	}
+	got, err := find(t, tree(t, files))
+	want := "go-native:doc:doc.load:FuzzLoad go-native:kv:kv.load:FuzzLoad go-native:kv:parse:FuzzParse"
+	if err != nil || names(got) != want {
+		t.Fatalf("found %s, %v\nwant  %s", names(got), err, want)
+	}
+	files["fuzz/Cargo.toml"], files["fuzz/fuzz_targets/load.rs"] = "", ""
+	got, err = find(t, tree(t, files))
+	want = "go-native:doc:go.doc.load:FuzzLoad go-native:kv:go.kv.load:FuzzLoad go-native:kv:go.parse:FuzzParse cargo-fuzz:fuzz:rust.load:load"
+	if err != nil || names(got) != want {
+		t.Fatalf("found %s, %v\nwant  %s", names(got), err, want)
+	}
+}
+
 func TestSnake(t *testing.T) {
 	for in, want := range map[string]string{
 		"ParseRecord": "parse_record", "ParseJSONRecord": "parse_json_record", "JSON": "json",
@@ -117,7 +179,7 @@ func TestAdapterFilter(t *testing.T) {
 		"pkg/p_test.go":              "package p\nimport \"testing\"\nfunc FuzzTwo(f *testing.F) {}\n",
 	})
 	for adapter, want := range map[string]string{
-		"":           "cargo-fuzz:fuzz:one:one go-native:pkg:two:FuzzTwo",
+		"":           "go-native:pkg:go.two:FuzzTwo cargo-fuzz:fuzz:rust.one:one",
 		"cargo-fuzz": "cargo-fuzz:fuzz:one:one",
 		"go-native":  "go-native:pkg:two:FuzzTwo",
 	} {
@@ -155,9 +217,13 @@ func TestRefusals(t *testing.T) {
 		mention string
 	}{
 		"duplicate name": {map[string]string{
-			"a/Cargo.toml": "", "a/fuzz_targets/one.rs": "",
+			"a/fuzz/Cargo.toml": "", "a/fuzz/fuzz_targets/one.rs": "",
+			"b/fuzz/Cargo.toml": "", "b/fuzz/fuzz_targets/one.rs": "",
+		}, "the name fuzz.one is found twice"},
+		"qualified name too long": {map[string]string{
+			"fuzz/Cargo.toml": "", "fuzz/fuzz_targets/" + strings.Repeat("a", 62) + ".rs": "",
 			"b/b_test.go": "package b\nimport \"testing\"\nfunc FuzzOne(f *testing.F) {}\n",
-		}, "the name one is found twice"},
+		}, `the name "rust.` + strings.Repeat("a", 62) + `" does not fit`},
 		"bad name": {map[string]string{"fuzz/Cargo.toml": "", "fuzz/fuzz_targets/Bad.rs": ""}, `the name "Bad"`},
 		"root package": {map[string]string{"r_test.go": "package r\nimport \"testing\"\nfunc FuzzRoot(f *testing.F) {}\n"},
 			"is the project directory itself"},
@@ -260,10 +326,10 @@ func TestWalkLimits(t *testing.T) {
 	t.Run("Go bytes in all", func(t *testing.T) {
 		saved := goByteLimit
 		t.Cleanup(func() { goByteLimit = saved })
-		files := map[string]string{"p/a_test.go": goTest, "q/b_test.go": goTest}
+		files := map[string]string{"p/a_test.go": goTest, "p/b_test.go": goTest}
 		goByteLimit = int64(2 * len(goTest))
 		if _, err := find(t, tree(t, files)); err == nil {
-			// Two targets of one name: the walk finished and check ran.
+			// Two targets of one name and path: the walk finished and check ran.
 			t.Fatal("want the duplicate refused")
 		} else if strings.Contains(err.Error(), "bytes of Go test files") {
 			t.Fatalf("at the limit: %v", err)

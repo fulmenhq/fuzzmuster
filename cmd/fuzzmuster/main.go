@@ -25,6 +25,7 @@ var (
 	version   = ""
 	commit    = ""
 	buildDate = ""
+	modified  = "" // "true" or "false"
 )
 
 func main() {
@@ -63,7 +64,7 @@ func main() {
 		cfg = &config.Config{}
 	}
 
-	cmd.SetVersionInfo(version, commit, buildDate)
+	cmd.SetVersionInfo(version, commit, buildDate, modified)
 	cmd.Initialize(ctx, identity, logger, cfg, cfgErr)
 	if err := cmd.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", identity.BinaryName, err)

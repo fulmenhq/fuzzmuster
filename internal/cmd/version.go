@@ -16,11 +16,11 @@ const VersionSchemaID = "https://schemas.fulmenhq.dev/fuzzmuster/v0/version.sche
 
 var info = buildinfo.Resolve(buildinfo.Linked{})
 
-// SetVersionInfo records the link-time version, commit and build date
-// (called from main). Values not injected are resolved from the build
-// information the Go toolchain recorded in the binary.
-func SetVersionInfo(v, c, b string) {
-	info = buildinfo.Resolve(buildinfo.Linked{Version: v, Commit: c, BuildDate: b})
+// SetVersionInfo records the link-time version, commit, build date and
+// modified state (called from main). Values not injected are resolved from
+// the build information the Go toolchain recorded in the binary.
+func SetVersionInfo(v, c, b, m string) {
+	info = buildinfo.Resolve(buildinfo.Linked{Version: v, Commit: c, BuildDate: b, Modified: m})
 }
 
 // versionDoc is the JSON projection of the version report. Extended fields

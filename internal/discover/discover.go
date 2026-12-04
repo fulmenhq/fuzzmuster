@@ -82,8 +82,9 @@ var beforeOpen = func(string) {}
 var skipDirs = map[string]bool{"vendor": true, "testdata": true, "target": true, "node_modules": true}
 
 // Find walks root for the targets of the given adapters (all when empty),
-// sorted by name. A name or path the project file cannot hold, and two
-// targets of one name, are refused with the candidates named.
+// sorted by name. Names are suggested as qualify describes. A name or path
+// the project file cannot hold, and two targets that still share a name,
+// are refused with the candidates named.
 func Find(root *os.Root, adapters []string) ([]Target, error) {
 	want := map[string]bool{}
 	for _, a := range adapters {
@@ -98,7 +99,37 @@ func Find(root *os.Root, adapters []string) ([]Target, error) {
 	if err := w.dir(".", 0); err != nil {
 		return nil, err
 	}
+	qualify(w.found)
 	return check(w.found)
+}
+
+// prefixes are the name prefixes of each adapter's targets when more than
+// one adapter's targets are found: the toolchain the adapter runs.
+var prefixes = map[string]string{"cargo-fuzz": "rust", "go-native": "go"}
+
+// qualify suggests names that do not collide. When the targets of more
+// than one adapter are found, every name takes its adapter's prefix and a
+// dot (go.load, rust.load), so paired Rust and Go targets are both listed.
+// Targets of one adapter that share a name take the last element of their
+// path as well (go.kv.load). The adapter field, not the name, stays the
+// authority on how a target runs.
+func qualify(found []Target) {
+	adapters := map[string]bool{}
+	shared := map[[2]string]int{}
+	for _, t := range found {
+		adapters[t.Adapter] = true
+		shared[[2]string{t.Adapter, t.Name}]++
+	}
+	for i, t := range found {
+		name := t.Name
+		if shared[[2]string{t.Adapter, t.Name}] > 1 {
+			name = path.Base(t.Path) + "." + name
+		}
+		if len(adapters) > 1 {
+			name = prefixes[t.Adapter] + "." + name
+		}
+		found[i].Name = name
+	}
 }
 
 type walker struct {

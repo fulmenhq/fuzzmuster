@@ -27,6 +27,7 @@ import (
 type Options struct {
 	PlanRaw     []byte
 	ProjectPath string
+	Root        string // the directory target paths and seeds resolve against
 	Out         string
 	Interrupt   <-chan struct{} // closed on the first SIGINT or SIGTERM
 	Tool        string          // provenance tool, e.g. "fuzzmuster 0.1.0"
@@ -116,7 +117,7 @@ func Run(o Options) (res *Result, err error) {
 	if o.buildLimit > 0 {
 		buildLimit = o.buildLimit
 	}
-	projectDir, targets, err := admitProject(o.ProjectPath, p)
+	projectDir, targets, err := admitProject(o.ProjectPath, o.Root, p)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +364,7 @@ func interrupted(ch <-chan struct{}) bool {
 
 // admitProject reads the project file the plan pins and maps each job to
 // its target.
-func admitProject(path string, p *records.Plan) (string, map[string]project.Target, error) {
+func admitProject(path, root string, p *records.Plan) (string, map[string]project.Target, error) {
 	b, err := readBounded(path, project.MaxBytes)
 	if err != nil {
 		return "", nil, refuse(PlanUnsupported, "cannot read the project file: %v", err)
@@ -387,7 +388,10 @@ func admitProject(path string, p *records.Plan) (string, map[string]project.Targ
 		}
 		targets[j.JobID] = t
 	}
-	dir, err := filepath.Abs(filepath.Dir(path))
+	if root == "" {
+		root = filepath.Dir(path)
+	}
+	dir, err := filepath.Abs(root)
 	return dir, targets, err
 }
 
